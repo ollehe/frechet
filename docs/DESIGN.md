@@ -1,0 +1,73 @@
+# Fréchet Design Decisions
+
+Rationale for non-obvious choices in the compiler. Language decisions live in
+`LANGUAGE.md`; this file covers *how* it's built.
+
+---
+
+## AD on our own IR, not as an LLVM pass
+
+Pipeline: source → AST → set/type checking → **own IR** → (AD) → LLVM IR.
+Derivatives are generated as new IR functions before lowering.
+
+**Why:** At the IR level we still know the sets (so tangent spaces follow
+directly from types), closures, `map`, and in-place updates. After lowering,
+LLVM IR only shows `double`, `ptr`, `malloc`, indirect calls and refcount
+operations. An LLVM pass would have to rediscover what the compiler already
+knew. Prior art: Swift's `@differentiable` on SIL; Dex; JAX's jaxpr.
+
+**Cost:** an extra layer to design and build. Most compilers have one anyway
+(Rust MIR, Swift SIL), and it's also where boundary checks and
+language-specific optimizations live.
+
+**History:** before Fréchet, AD was tried as a source transform on a small
+DSL, then as an LLVM pass over Clang output (Enzyme-style). Both were
+dropped: the first for scope, the second because AD APIs in C (marker calls,
+attributes, a Clang fork) were unsatisfying, and a pure language with
+sets-as-types makes AD cleaner.
+
+---
+
+## Mutation level: value semantics, no references
+
+Mutation is allowed, but never shared (`LANGUAGE.md` A1).
+
+**Why:** Reverse mode's hard problem is memory that is overwritten after it's
+read. Without references, every write overwrites exactly one known value, so
+the forward sweep saves it without any alias analysis. Rust-style
+`&mut` would need a borrow checker plus alias reasoning in AD.
+
+Alternatives considered: local `mut` only (simplest, less expressive);
+Rust-style references (most expressive, most complex).
+
+---
+
+## Rust as host language
+
+**Why:** Sum types and pattern matching suit ASTs and IRs. It's already
+familiar (noname-lang). Since we only *emit* LLVM IR, the C++-only pass API
+is no longer needed.
+
+---
+
+## LLVM via inkwell, linked dynamically
+
+`inkwell` with feature `llvm18-1-prefer-dynamic`.
+
+**Why dynamic:** static linking on Ubuntu requires `libpolly-18-dev` and
+links slower. Dynamic linking uses the system `libLLVM.so.18.1`.
+
+---
+
+## Planned: an IR interpreter
+
+**Why:** a reference to check against. If interpreted and compiled results
+differ, the bug is in lowering; if both are wrong, it's in AD. It also lets
+AD be tested before the LLVM backend exists.
+
+---
+
+## Open (compiler)
+
+- IR form: SSA with block arguments (MLIR, SIL) vs ANF (phase 3)
+- Memory: refcount + copy-on-write details; runtime in Rust or C (phase 7)
