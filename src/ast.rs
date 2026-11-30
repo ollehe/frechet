@@ -39,12 +39,12 @@ pub struct DefDecl {
     pub span: Span,
 }
 
-/// `let name [: Set] = value`, or `var ...` when `mutable`. `name` may be `_`.
+/// `let pat = value`, or `var ...` when `mutable`. `pat` can't fail:
+/// names, `_`, `name : Set`, tuples and records of these.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Let {
     pub mutable: bool,
-    pub name: Ident,
-    pub ty: Option<SetExpr>,
+    pub pat: Pattern,
     pub value: Expr,
     pub span: Span,
 }
@@ -306,10 +306,7 @@ impl fmt::Display for Item {
 impl fmt::Display for Let {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let kw = if self.mutable { "var" } else { "let" };
-        match &self.ty {
-            Some(ty) => write!(f, "({kw} (: {} {ty}) {})", self.name.name, self.value),
-            None => write!(f, "({kw} {} {})", self.name.name, self.value),
-        }
+        write!(f, "({kw} {} {})", self.pat, self.value)
     }
 }
 
