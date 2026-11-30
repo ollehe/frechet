@@ -1,0 +1,16 @@
+set Point := record { x: real, y: real }
+
+def norm_squared : Point -> real {
+    p |-> p.x * p.x + p.y * p.y
+}
+
+def describe : Point -> int {
+    p |-> match p {
+        Point { x: 0.0, y: 0.0 } => 0,
+        Point { x: 0.0, y }      => 1,   # on the y-axis
+        Point { x, y } when x > y => 2,
+        _                        => 3,
+    }
+}
+
+let origin = Point { x: 0.0, y: 0.0 };

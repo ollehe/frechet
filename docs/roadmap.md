@@ -9,10 +9,10 @@
 - [x] Language spec (`LANGUAGE.md`) with amendments
 - [ ] CI runner (#1)
 
-## Phase 1: Frontend (#9)
-- [ ] Lexer with source locations
-- [ ] Parser for the core subset
-- [ ] AST pretty-printer, error reporting
+## Phase 1: Frontend (#9) ✅
+- [x] Lexer with source locations
+- [x] Parser for the core subset
+- [x] AST pretty-printer, error reporting
 
 ## Phase 2: Semantics (#10)
 - [ ] Name resolution
@@ -41,7 +41,7 @@
 - [ ] Recursion (tape)
 
 ## Phase 7: Imperative (value semantics) (#15)
-- [ ] `let mut`, loops, in-place update, `inout`
+- [ ] `var`, `while`/`for`, in-place update (parsed in phase 1)
 - [ ] Refcount + copy-on-write runtime
 - [ ] AD saving overwritten values
 
@@ -61,6 +61,7 @@
 | Component | Status |
 |----------|--------|
 | Toolchain + spec | ✅ done |
-| Frontend | 🚧 next |
+| Frontend | ✅ done |
+| Semantics | 🚧 next |
 | IR, backend | ⏳ planned |
 | AD | ⏳ planned |

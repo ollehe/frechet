@@ -1,0 +1,10 @@
+set Nat := { n in int : n >= 0 }
+
+# Tail-recursive: guaranteed TCO, so this is the loop.
+def factorial : (Nat, int) -> int {
+    (n, acc) |-> if n == 0 { acc } else { factorial((n - 1) as Nat, acc * n) }
+}
+
+def sign : real -> int {
+    x |-> if x > 0.0 { 1 } else if x < 0.0 { -1 } else { 0 }
+}

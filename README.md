@@ -28,7 +28,8 @@ Requires Rust and LLVM 18 (`llvm-18-dev`; `llvm-config` on `PATH`).
 ```sh
 cargo build
 cargo test
-cargo run      # currently: LLVM smoke test
+cargo run -- examples/black_scholes.fr            # AST as S-expressions
+cargo run -- examples/black_scholes.fr --tokens   # token stream
 ```
 
 ## Docs

@@ -1,0 +1,13 @@
+# The overview example from docs/LANGUAGE.md.
+
+set Pos := { x in real : x > 0.0 }
+
+def half : Pos -> Pos {
+    x |-> x * 0.5
+}
+
+def sqrt : Pos -> Pos {
+    x |-> some_sqrt_impl(x)
+}
+
+let r : Pos = sqrt(2.0 as Pos);

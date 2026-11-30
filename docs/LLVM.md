@@ -100,8 +100,9 @@ LLVM may fold it only with the fast-math flags `nnan` + `nsz`, and codegen sets 
 
 **Consequence for AD:** expression swell is cheap at runtime (though not at
 compile time), but known-zero tangents are not. Either the transform avoids
-emitting them, or codegen opts into fast-math. Tied to whether `real` excludes
-NaN/inf after every operation (`LANGUAGE.md` A4).
+emitting them, or codegen opts into fast-math. `real` is always finite and
+`-0.0` is unobservable (`LANGUAGE.md` A7), so `nnan`, `ninf` and `nsz` are all
+sound.
 
 ---
 
