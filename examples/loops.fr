@@ -1,0 +1,47 @@
+# Mutation and loops: `var`, assignment, `while`, `for` over intervals.
+
+set Pos := { x in real : x > 0.0 }
+
+# Newton's method for the square root.
+def sqrt_newton : Pos -> Pos {
+    a |-> {
+        var x = a;
+        while abs(x * x - a) > 1e-12 * a {
+            x = 0.5 * (x + a / x);
+        }
+        x
+    }
+}
+
+def power : (real, int) -> real {
+    (x, n) |-> {
+        var acc = 1.0;
+        for _ in [0, n) {
+            acc *= x;
+        }
+        acc
+    }
+}
+
+set Point := record { x: real, y: real }
+
+def scale : (Point, real) -> Point {
+    (p, k) |-> {
+        var q = p;
+        q.x *= k;
+        q.y *= k;
+        q
+    }
+}
+
+# Sum of the odd numbers in [1, n].
+def odd_sum : int -> int {
+    n |-> {
+        var s = 0;
+        for i in [1, n] {
+            if i % 2 == 0 { continue; }
+            s += i;
+        }
+        s
+    }
+}

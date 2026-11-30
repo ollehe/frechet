@@ -10,10 +10,10 @@
 The commitment *"Immutability. No assignment, no mutation, no implicit shared
 state"* becomes:
 
-- **Immutable by default; mutation is opt-in** (`let mut`, syntax TBD).
+- **Immutable by default; mutation is opt-in** with `var` (A9).
 - **Loops are allowed** alongside recursion.
-- **In-place updates** of locally owned values (e.g. `v[i] = x`) and `inout`
-  parameters are allowed.
+- **In-place updates** of locally owned values (e.g. `p.x = 1.0`, later
+  `v[i] = x`) are allowed. There are no `inout` parameters (A9).
 - **No references.** Two names never refer to the same mutable value. Values
   behave as independent copies. The implementation uses reference counting
   plus copy-on-write. Prior art: Hylo (formerly Val), Swift value types.
@@ -35,17 +35,162 @@ Implemented first:
 records; `def f : A -> B`; `|->`; `let` blocks; `if`/`match`; recursion;
 the derivative operator.
 
-Later: closures, disjoint unions, generics, `let mut`/loops/in-place updates.
+Later: closures, disjoint unions, generics, `var`/loops/in-place updates.
 Deferred: strings, lists, IO, `validate`, attributes, modules.
 
-### A4. New open questions
+### A4. Open questions
 
-- **Does `real` exclude NaN/inf after every operation, or only at
-  boundaries?** `1e308 * 10.0` overflows. Checking every operation costs
-  speed. Checking only at boundaries means fast-math flags (`nnan`, `ninf`)
-  are unsound, so LLVM can't fold `x * 0.0` (see `LLVM.md`).
-- Does the derivative of `f : Pos -> Pos` check its input is in `Pos`?
-- Syntax for `mut`, loops, in-place update, `inout`.
+None beyond the draft's Open Questions. Settled: `-0.0` (A7), mutation,
+loops and `%` (A9), and the file extension: `.fr`.
+
+### A5. Functions take one argument
+
+Every function has exactly one domain, so it takes exactly one argument. A
+multi-argument call is a call on a product:
+
+- `f(a, b)` is `f((a, b))`. If `p : (real, real)`, then `f(p)` works too.
+- `f()` is `f(unit)`, for `f : Unit -> B`.
+- `f(a)` is `f` applied to `a` (parentheses alone never make a tuple).
+
+**Why:** it is the mathematical convention (`f : A × B -> C`), and it keeps
+AD uniform: the derivative of any function is one linear map
+`T(domain) -> T(codomain)`. Codegen may still pass a product as separate
+machine arguments. Swift dropped this rule (SE-0110) because of argument
+labels, default arguments, overloading and `inout`; Fréchet has none of these
+(A9).
+
+### A6. Comparison chains
+
+Comparisons chain as in mathematics: `0.0 <= x < 1.0` means
+`0.0 <= x and x < 1.0`, with `x` evaluated once.
+
+- A chain goes one way: only `<`/`<=`, only `>`/`>=`, or only `==`.
+- `!=` never chains (`a != b != c` doesn't imply `a != c`).
+- Mixed chains such as `a < b > c` are errors; write them with `and`.
+
+**Why:** predicate sets read naturally (`{ x in real : -1.0 <= x <= 1.0 }`),
+without C's trap where `a < b < c` compares a bool with a number.
+
+### A7. `real` is the only floating-point type
+
+`float` is removed. `real` is IEEE 754 binary64 that is always finite:
+
+- Every operation that can leave the finite range (overflow in `+ - *`,
+  division by zero) is checked and panics with an `ArithmeticError`.
+  `1e308 * 10.0` panics instead of giving `inf`. `int` overflow does the same.
+- NaN can therefore never occur: it needs an infinity, `0.0 / 0.0`, or an
+  out-of-domain call such as `sqrt(-1.0)`, which the domain `Nonneg` rejects.
+- Checks that can't fail (e.g. `x * 0.5`) may be removed by the compiler.
+- `-0.0` and `0.0` are the same value. The sign could only be seen through
+  division by zero, which panics, so it is unobservable (printing shows `0.0`).
+
+With these rules LLVM's `nnan`, `ninf` and `nsz` flags are all sound, so it
+may fold `x * 0.0` to `0.0` (see `LLVM.md`).
+
+**Why:** a NaN in a sensitivity silently spreads from far away; here the
+error is raised where it happens. `float` can come back for C interop if
+needed.
+
+### A8. Derivatives at domain boundaries
+
+For `f : A -> B`, the derivative at `x`:
+
+- checks `x in A`, the same entry check as `f(x)`;
+- does not check tangents against `A` or `B`: tangents live in `T(A)` and
+  `T(B)` (a tangent of `Pos` may be negative);
+- at a boundary point (e.g. `0.0` for `Nonneg`) is the derivative of the code
+  as written, usually one-sided. Requiring interior points would need the
+  interior of an arbitrary predicate, which isn't computable in general.
+
+A derivative that isn't finite panics with an `ArithmeticError` (A7): the derivative
+of `sqrt` at `0.0` is an error, not `inf`.
+
+### A9. Mutation and loops
+
+```
+def power : (real, int) -> real {
+    (x, n) |-> {
+        var acc = 1.0;
+        for _ in [0, n) {
+            acc *= x;
+        }
+        acc
+    }
+}
+```
+
+New keywords: `var`, `while`, `for`, `break`, `continue`.
+
+**Bindings.** `var x [: Set] = e;` declares a mutable variable, inside blocks
+only. `let` stays immutable.
+
+**Assignment** is a statement, not an expression: it has no value, and
+`if x = y`, `f(x = 1)` and `a = b = 0` are syntax errors.
+
+- `x = e`; `x += e`, `x -= e`, `x *= e`, `x /= e`, `x %= e` mean
+  `x = x op e`.
+- The target is a `var` followed by zero or more fields: `x`, `p.x`, `a.b.c`
+  (list indexes `v[i]` later). Assigning to a `let` is a compile error.
+- The new value is checked against the variable's set, like a `let`
+  boundary. After `p.x = e`, the field must be in its set and `p` in `p`'s.
+- Value semantics: `var q = p; q.x = 9.0;` leaves `p` unchanged
+  (copy-on-write).
+
+**Blocks** contain statements: `let`/`var`, assignments, loops,
+`break;`/`continue;` and `expr;`. A block may end without a result
+expression; its value is then `unit`. Likewise `if` without `else` is
+allowed and has the value `unit`.
+
+**Loops.**
+
+- `while cond { ... }`
+- `for i in [a, b) { ... }`, over an `int` interval written in maths
+  notation: `[a, b]`, `[a, b)`, `(a, b]` or `(a, b)`. An empty interval runs
+  zero times. `for` only accepts an interval literal; iterating over other
+  values (lists) comes later, and inside a `for` head brackets always mean an
+  interval.
+- `break;` and `continue;` apply to the innermost loop.
+- No `return`: a function body is an expression.
+
+**Remainder** `a % b` is Euclidean, on `int` and `real`: the result is
+always in `[0, |b|)`, so `-7 % 3 == 2` (C and Rust give `-1`) and
+`-0.1 % 1.0 == 0.9`. It is the mathematical `mod`: `i % n` is a safe
+wrap-around index and `angle % (2.0 * pi)` wraps a phase. `a % 0` and
+`a % 0.0` panic (A7).
+
+- `real` `%` is computed from `fmod` (exact) plus `|b|` when negative, never
+  as `a - b * floor(a / b)` (which loses precision for large `a`).
+- Adding `|b|` can round up to `|b|` itself (`-1e-20 % 1.0`); the result is
+  then `0.0`, the same point modulo `b`. This keeps the `[0, |b|)` guarantee
+  that Rust's `rem_euclid` breaks.
+- AD: with `a = q * b + r` and integer `q`, `∂r/∂a = 1` and `∂r/∂b = -q`.
+  At the jumps (`a` a multiple of `b`) this is the one-sided derivative (A8).
+
+Intervals may later become general set expressions
+(`def f : [0.0, 1.0] -> real`). In set positions `(A, B)` is a product, so
+open ends would need ISO notation `]a, b[` there.
+
+**No `inout`.** Under value semantics `inout` would only be sugar for
+`v = f(v, k);`, which copy-on-write already updates in place when `v` is
+unshared. Functions stay pure, which keeps AD simple.
+
+**AD:** assignments become SSA values in the IR, so AD sees no mutation.
+Only loops need a tape; a `while` loop also records its trip count.
+
+### A10. Parsing decisions made in phase 1
+
+Choices the draft didn't pin down, made while writing the parser:
+
+- `-1` is unary minus applied to `1`; negative literals exist only in patterns.
+- `>>` is two adjacent `>` tokens (so `List<List<T>>` works later).
+- A `def` body is exactly `{ params |-> expr }`.
+- `()` is an error; the unit value is spelled `unit`.
+- String literals can't span lines.
+- Record literals are also disallowed directly in `match` scrutinees, not just
+  `if` conditions (the same ambiguity). The same holds for `while` heads.
+- An `if`, `match` or block at the start of a statement ends there, as in
+  Rust: `{ if c { ... } (a, b) }` is a statement followed by a tuple, not a
+  call. Elsewhere they are ordinary expressions (`1 + if a { 2 } else { 3 }`).
 
 ---
 
@@ -115,7 +260,7 @@ Everything else (expressions, patterns, casts) composes from these.
 
 Sets are built from:
 
-- **Primitives**: `int`, `real`, `float`, `bool`, `string`, `byte`, `codepoint`.
+- **Primitives**: `int`, `real`, `bool`, `string`, `byte`, `codepoint`.
 - **Predicate sets**: `{ x in T : predicate(x) }`. Subset of `T` carved by
   a boolean predicate.
 - **Enumerated sets**: `{ Red, Green, Blue }`. Finite set of distinct values.
@@ -130,9 +275,8 @@ Sets are built from:
 ### Numeric primitives
 
 - `int` — finite-width integers.
-- `real` — finite floating-point. Excludes `NaN` and `±inf`. **The default
-  for fractional numbers.** Not the mathematical reals.
-- `float` — full IEEE 754. `real subset of float`.
+- `real` — finite floating-point. Excludes `NaN` and `±inf`. **The only
+  type for fractional numbers** (A7). Not the mathematical reals.
 
 ### Unit and Empty
 
@@ -412,8 +556,8 @@ Auxiliary sets defined alongside a function signature:
 ```
 def quantize : Sample -> Bucket
 where
-    Sample := { x in real : -1.0 <= x and x <= 1.0 },
-    Bucket := { b in int : 0 <= b and b < 256 }
+    Sample := { x in real : -1.0 <= x <= 1.0 },
+    Bucket := { b in int : 0 <= b < 256 }
 {
     x |-> int_floor((x + 1.0) * 128.0)
 }
@@ -428,9 +572,9 @@ head, not in `where`.
 One cast operator: `expr as T`. It asserts that the value is in `T`, and
 its result type is always `T`.
 
-- **Widening** (`int as real`, `real as float`, `Pos as real`): always
+- **Widening** (`int as real`, `Pos as real`): always
   succeeds.
-- **Narrowing** (`real as int`, `real as Pos`, `float as real`): succeeds
+- **Narrowing** (`real as int`, `real as Pos`): succeeds
   if the value is in `T`, otherwise **panics** with a `DomainError`. A
   failed narrowing cast is a bug at the call site, the same as a failed
   entry check.
@@ -772,7 +916,7 @@ before and after.
 
 ### Symbols (raw-value operations)
 
-- Arithmetic: `+ - * /`
+- Arithmetic: `+ - * / %`
 - Comparison: `== != < <= > >=`
 - Bitwise: `& | ^ ~`
 - Shifts: `<< >>`
@@ -801,7 +945,7 @@ subset of
 <<              (shift left)
 >>              (shift right; two adjacent `>` tokens)
 +  -
-*  /
+*  /  %
 -               (unary)
 ~               (prefix)
 as              (postfix cast)
