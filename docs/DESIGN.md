@@ -7,7 +7,8 @@ Rationale for non-obvious choices in the compiler. Language decisions live in
 
 ## AD on our own IR, not as an LLVM pass
 
-Pipeline: source → AST → set/type checking → **own IR** → (AD) → LLVM IR.
+Pipeline: source → AST → set checking → resolved tree → **own IR** → (AD) →
+LLVM IR.
 Derivatives are generated as new IR functions before lowering.
 
 **Why:** At the IR level we still know the sets (so tangent spaces follow
@@ -83,6 +84,16 @@ AD be tested before the LLVM backend exists.
   (an interval solver) is a later optimization.
 - **All errors are collected.** After an error the expression gets an error
   set that is compatible with everything, so one mistake doesn't cascade.
+- **Modules** are loaded by `src/modules.rs` in dependency order (root
+  last). All files share one span space (`SourceMap`): each file's spans
+  start at its own base offset, so a `Span` alone identifies its file and
+  the rest of the compiler needs no file IDs.
+- **Output: `src/hir.rs`, the input to phase 3.** Every expression has its
+  set; names are `VarId`s (unique per binding), `DefId`s or `Builtin`s;
+  runtime membership checks are explicit `Check` nodes and conversions
+  `Convert` nodes; `f(a, b)` and `x += e` are desugared; all modules are
+  merged, with imported functions named `module.name`. `frechet <file>
+  --check` prints it, with variables as `name#id`.
 
 ---
 

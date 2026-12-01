@@ -29,6 +29,9 @@
 | Term | Meaning |
 |---|---|
 | **AST** | Abstract syntax tree, the parser's output. |
+| **Name resolution** | Working out which definition each name refers to (a variable, function, set or built-in), following scopes and shadowing. |
+| **Resolved tree** (HIR) | Semantic analysis's output (`src/hir.rs`): the program with every name resolved and every expression's set known. The input to the own IR. |
+| **Exhaustiveness** | A `match` covers every possible value. Checked at compile time with the *usefulness* algorithm, which also finds unreachable arms. |
 | **LLVM IR** | LLVM's typed, assembly-like intermediate language (`.ll`). |
 | **SSA** | Static single assignment: every value is defined exactly once. |
 | **Basic block** | A straight-line sequence of instructions ending in a terminator (branch or return). |
@@ -45,7 +48,13 @@
 |---|---|
 | **Fréchet derivative** | The derivative of a map between normed spaces, as a linear map. The derivative of `f : A -> B` at a point is a linear map `T(A) -> T(B)`. |
 | **Tangent space** `T(S)` | The set of directions a value of `S` can move in. `T(real) = real`, `T(int) = Unit`, componentwise for products and records. |
-| **Boundary check** | Runtime check that a value is in its declared set at function entry/exit, `let`, or `as`. |
+| **Predicate set** | `{ x in S : p(x) }`: the values of `S` satisfying `p`. A subset of `S`. |
+| **Widening** | Using a value where a larger set is expected (`Pos` as `real`). Always implicit, never checked. |
+| **Narrowing** | Using a value where a smaller set is expected (`real` as `Pos`). Implicit at boundaries, explicit with `as`; checked at runtime. |
+| **Boundary check** | Runtime check that a value is in its declared set: function arguments and results, typed `let`/`var`, assignments, and `as`. A `Check` node in the resolved tree. |
+| **Module** | One `.fr` file. `import a.b;` loads `a/b.fr`; its names are then *qualified*: `b.name`. |
+| **Qualified name** | A name with its module in front, `stats.ncdf`. `import stats.{ncdf}` also allows plain `ncdf`. |
+| **Prelude** | Sets and functions always in scope: `Pos`, `Nonneg`, `Nat`, `sqrt`, `exp`, ... (`LANGUAGE.md` A12). |
 | **Own IR** | Fréchet's typed intermediate representation between the AST and LLVM IR, where AD runs. |
 | **Value semantics** | Every value behaves as an independent copy; no two names share mutable state. |
 | **Copy-on-write** | Values are shared until one copy is modified, then copied. Makes value semantics cheap. |

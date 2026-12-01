@@ -1,7 +1,7 @@
 def quantize : Sample -> Bucket
 where
-    Sample := { x in real : -1.0 <= x <= 1.0 },
+    Sample := { x in real : -1.0 <= x < 1.0 },
     Bucket := { b in int : 0 <= b < 256 }
 {
-    x |-> int_floor((x + 1.0) * 128.0)
+    x |-> floor((x + 1.0) * 128.0) as int
 }

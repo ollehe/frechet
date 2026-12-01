@@ -13,6 +13,7 @@ pub enum Tok {
     Def,
     Let,
     Var,
+    Import,
     If,
     Else,
     Match,
@@ -82,6 +83,7 @@ impl Tok {
             Tok::Def => "def",
             Tok::Let => "let",
             Tok::Var => "var",
+            Tok::Import => "import",
             Tok::If => "if",
             Tok::Else => "else",
             Tok::Match => "match",
@@ -158,6 +160,23 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diagnostic> {
     .run()
 }
 
+/// Like `lex`, with every span shifted by `base` (see `modules::SourceMap`).
+pub fn lex_at(src: &str, base: usize) -> Result<Vec<Token>, Diagnostic> {
+    let shift = |s: Span| Span::new(s.start + base, s.end + base);
+    match lex(src) {
+        Ok(mut toks) => {
+            for t in &mut toks {
+                t.span = shift(t.span);
+            }
+            Ok(toks)
+        }
+        Err(d) => Err(Diagnostic {
+            span: shift(d.span),
+            ..d
+        }),
+    }
+}
+
 struct Lexer<'a> {
     src: &'a [u8],
     pos: usize,
@@ -228,6 +247,7 @@ impl Lexer<'_> {
             "def" => Tok::Def,
             "let" => Tok::Let,
             "var" => Tok::Var,
+            "import" => Tok::Import,
             "if" => Tok::If,
             "else" => Tok::Else,
             "match" => Tok::Match,
@@ -286,6 +306,9 @@ impl Lexer<'_> {
                 return Err(Diagnostic::new(span, "real literal is out of range"));
             }
             Ok(Tok::Real(v))
+        } else if text == "9223372036854775808" {
+            // 2^63 only fits as `-2^63`; the parser accepts it only after `-`.
+            Ok(Tok::Int(i64::MIN))
         } else {
             text.parse()
                 .map(Tok::Int)

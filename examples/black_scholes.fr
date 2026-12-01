@@ -1,16 +1,23 @@
-# Black-Scholes price of a European call. Target for the AD phases.
+# Black-Scholes price of a European call, and its Greeks. Target for the AD phases.
 
-set Pos := { x in real : x > 0.0 }
-
-def ncdf : real -> real {
-    x |-> 0.5 * (1.0 + erf(x / sqrt(2.0)))
-}
+import stats;
 
 def bs_call : (Pos, Pos, real, Pos, Pos) -> real {
     (s, k, r, sigma, t) |-> {
         let sqrt_t = sqrt(t);
         let d1 = (log(s / k) + (r + 0.5 * sigma * sigma) * t) / (sigma * sqrt_t);
         let d2 = d1 - sigma * sqrt_t;
-        s * ncdf(d1) - k * exp(-r * t) * ncdf(d2)
+        s * stats.ncdf(d1) - k * exp(-r * t) * stats.ncdf(d2)
+    }
+}
+
+# Reads the spot price; strike 100, rate 5%, volatility 20%, one year.
+def main : Unit -> Unit {
+    _ |-> {
+        let s = read_real();
+        let market = (s, 100.0, 0.05, 0.2, 1.0);
+        print(bs_call(market));
+        # All five partial derivatives in one reverse sweep.
+        print(gradient(bs_call)(market));
     }
 }

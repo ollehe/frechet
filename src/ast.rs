@@ -16,9 +16,34 @@ pub struct Program {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
+    Import(Import),
     Set(SetDecl),
     Def(DefDecl),
     Let(Let),
+}
+
+/// `import a.b;` (qualified: `b.name`) or `import a.b.{x, Y};` (also unqualified).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Import {
+    pub path: Vec<Ident>,
+    pub names: Option<Vec<Ident>>,
+    pub span: Span,
+}
+
+/// A set name, possibly qualified by a module: `Point`, `geo.Point`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SetName {
+    pub module: Option<Ident>,
+    pub name: Ident,
+}
+
+impl SetName {
+    pub fn span(&self) -> Span {
+        match &self.module {
+            Some(m) => m.span.to(self.name.span),
+            None => self.name.span,
+        }
+    }
 }
 
 /// `set Name := set`
@@ -58,7 +83,7 @@ pub struct SetExpr {
 #[derive(Debug, Clone, PartialEq)]
 pub enum SetKind {
     /// A set name, including primitives (`real`, `int`, `bool`, ...).
-    Named(Ident),
+    Named(SetName),
     /// `{ var in base : pred }`
     Predicate {
         var: Ident,
@@ -99,7 +124,7 @@ pub enum ExprKind {
     Field(Box<Expr>, Ident),
     Tuple(Vec<Expr>),
     /// `Name { field: expr, ... }`
-    Record(Ident, Vec<(Ident, Expr)>),
+    Record(SetName, Vec<(Ident, Expr)>),
     Block(Block),
     /// `if cond { then } [else <else>]`; `else if` nests another `If`.
     /// Without `else` the value is `unit`.
@@ -224,7 +249,7 @@ pub enum PatKind {
     Str(String),
     Tuple(Vec<Pattern>),
     /// `Name { field, field: pat, ... }`
-    Record(Ident, Vec<(Ident, Option<Pattern>)>),
+    Record(SetName, Vec<(Ident, Option<Pattern>)>),
     /// `name : Set`; `name` may be `_`.
     Typed(Ident, SetExpr),
     Or(Vec<Pattern>),
@@ -267,6 +292,15 @@ impl BinOp {
 
 // S-expression printer
 
+impl fmt::Display for SetName {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match &self.module {
+            Some(m) => write!(f, "{}.{}", m.name, self.name.name),
+            None => write!(f, "{}", self.name.name),
+        }
+    }
+}
+
 fn spaced<T: fmt::Display>(items: &[T]) -> String {
     items.iter().map(|x| format!(" {x}")).collect()
 }
@@ -299,6 +333,16 @@ impl fmt::Display for Item {
                 write!(f, " {})", d.body)
             }
             Item::Let(l) => write!(f, "{l}"),
+            Item::Import(i) => {
+                let path: Vec<&str> = i.path.iter().map(|p| p.name.as_str()).collect();
+                write!(f, "(import {}", path.join("."))?;
+                if let Some(names) = &i.names {
+                    for n in names {
+                        write!(f, " {}", n.name)?;
+                    }
+                }
+                write!(f, ")")
+            }
         }
     }
 }
@@ -313,7 +357,7 @@ impl fmt::Display for Let {
 impl fmt::Display for SetExpr {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match &self.kind {
-            SetKind::Named(id) => write!(f, "{}", id.name),
+            SetKind::Named(n) => write!(f, "{n}"),
             SetKind::Predicate { var, base, pred } => {
                 write!(f, "(pred {} {base} {pred})", var.name)
             }
@@ -353,7 +397,7 @@ impl fmt::Display for Expr {
             ExprKind::Field(e, id) => write!(f, "(. {e} {})", id.name),
             ExprKind::Tuple(items) => write!(f, "(tuple{})", spaced(items)),
             ExprKind::Record(name, fields) => {
-                write!(f, "(record {}", name.name)?;
+                write!(f, "(record {name}")?;
                 for (n, e) in fields {
                     write!(f, " ({} {e})", n.name)?;
                 }
@@ -436,7 +480,7 @@ impl fmt::Display for Pattern {
             PatKind::Str(s) => write!(f, "{s:?}"),
             PatKind::Tuple(ps) => write!(f, "(tuple{})", spaced(ps)),
             PatKind::Record(name, fields) => {
-                write!(f, "(record {}", name.name)?;
+                write!(f, "(record {name}")?;
                 for (n, p) in fields {
                     match p {
                         Some(p) => write!(f, " ({} {p})", n.name)?,

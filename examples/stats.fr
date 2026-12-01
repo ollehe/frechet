@@ -1,0 +1,8 @@
+# Statistics helpers; imported by black_scholes.fr.
+
+set Prob := { p in real : 0.0 <= p <= 1.0 }
+
+# Standard normal cumulative distribution function.
+def ncdf : real -> Prob {
+    x |-> 0.5 * (1.0 + erf(x / sqrt(2.0)))
+}

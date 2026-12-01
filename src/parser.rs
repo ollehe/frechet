@@ -175,6 +175,14 @@ impl Parser {
         ))
     }
 
+    /// 2^63 without a `-` in front.
+    fn error_at_int_min<T>(&self) -> PResult<T> {
+        Err(Diagnostic::new(
+            self.span(),
+            "integer literal is out of range",
+        ))
+    }
+
     fn unsupported<T>(&self, what: &str) -> PResult<T> {
         Err(Diagnostic::new(
             self.span(),
@@ -249,10 +257,55 @@ impl Parser {
                     ));
                 }
                 Tok::LBracket => return self.unsupported("attributes are"),
-                _ => return self.error("`set`, `def` or `let`"),
+                Tok::Import => Item::Import(self.import()?),
+                _ => {
+                    return self.error("`set`, `def`, `let` or `import` (statements go in `main`)");
+                }
             });
         }
         Ok(Program { items })
+    }
+
+    /// `import a.b;` or `import a.b.{x, y};`
+    fn import(&mut self) -> PResult<Import> {
+        let start = self.expect(Tok::Import)?;
+        let mut path = vec![self.ident()?];
+        let mut names = None;
+        while self.eat(&Tok::Dot) {
+            if self.eat(&Tok::LBrace) {
+                names = Some(self.comma_list(Tok::RBrace, Self::ident)?);
+                break;
+            }
+            path.push(self.ident()?);
+        }
+        self.expect(Tok::Semi)?;
+        Ok(Import {
+            path,
+            names,
+            span: self.since(start),
+        })
+    }
+
+    /// `Name` or `module.Name`, after the first identifier.
+    fn set_name_after(&mut self, first: Ident) -> PResult<SetName> {
+        if self.eat(&Tok::Dot) {
+            Ok(SetName {
+                module: Some(first),
+                name: self.ident()?,
+            })
+        } else {
+            Ok(SetName {
+                module: None,
+                name: first,
+            })
+        }
+    }
+
+    /// `module.Name {` starts a qualified record literal or pattern.
+    fn at_qualified_record(&self) -> bool {
+        self.at(&Tok::Dot)
+            && matches!(self.peek_at(1), Tok::Ident(_))
+            && *self.peek_at(2) == Tok::LBrace
     }
 
     fn set_decl(&mut self) -> PResult<SetDecl> {
@@ -351,10 +404,11 @@ impl Parser {
         let kind = match self.peek() {
             Tok::Ident(_) => {
                 let id = self.ident()?;
+                let name = self.set_name_after(id)?;
                 if self.at(&Tok::Lt) || self.at(&Tok::LParen) {
                     return self.unsupported("set parameters and set operations are");
                 }
-                SetKind::Named(id)
+                SetKind::Named(name)
             }
             Tok::LParen => {
                 self.bump();
@@ -512,6 +566,8 @@ impl Parser {
     }
 
     /// `expr in Set`
+    /// `expr in Set` and `expr as Set`: membership applies to the whole
+    /// term, so `n - 1 as Nat` is `(n - 1) as Nat`.
     fn in_(&mut self) -> PResult<Expr> {
         let mut e = self.bitor()?;
         loop {
@@ -520,6 +576,13 @@ impl Parser {
                 let span = e.span.to(set.span);
                 e = Expr {
                     kind: ExprKind::In(Box::new(e), set),
+                    span,
+                };
+            } else if self.eat(&Tok::As) {
+                let set = self.set_expr()?;
+                let span = e.span.to(set.span);
+                e = Expr {
+                    kind: ExprKind::As(Box::new(e), set),
                     span,
                 };
             } else if self.at(&Tok::Subset) {
@@ -570,7 +633,7 @@ impl Parser {
 
     fn mul(&mut self) -> PResult<Expr> {
         self.left_assoc(
-            Self::neg,
+            Self::unary,
             &[
                 (Tok::Star, BinOp::Mul),
                 (Tok::Slash, BinOp::Div),
@@ -579,41 +642,33 @@ impl Parser {
         )
     }
 
-    fn neg(&mut self) -> PResult<Expr> {
-        if !self.at(&Tok::Minus) {
-            return self.bitnot();
-        }
+    /// Prefix `-` and `~`.
+    fn unary(&mut self) -> PResult<Expr> {
+        let op = match self.peek() {
+            Tok::Minus => UnOp::Neg,
+            Tok::Tilde => UnOp::BitNot,
+            _ => return self.postfix(),
+        };
         let start = self.bump().span;
-        let e = self.neg()?;
-        Ok(unary(UnOp::Neg, start, e))
-    }
-
-    fn bitnot(&mut self) -> PResult<Expr> {
-        if !self.at(&Tok::Tilde) {
-            return self.as_();
-        }
-        let start = self.bump().span;
-        let e = self.bitnot()?;
-        Ok(unary(UnOp::BitNot, start, e))
-    }
-
-    /// Postfix `expr as Set`.
-    fn as_(&mut self) -> PResult<Expr> {
-        let mut e = self.postfix()?;
-        while self.eat(&Tok::As) {
-            let set = self.set_expr()?;
-            let span = e.span.to(set.span);
-            e = Expr {
-                kind: ExprKind::As(Box::new(e), set),
-                span,
+        // `-9223372036854775808` is the one literal that only exists negated.
+        if op == UnOp::Neg && *self.peek() == Tok::Int(i64::MIN) {
+            let lit = Expr {
+                kind: ExprKind::Int(i64::MIN),
+                span: start.to(self.bump().span),
             };
+            return self.postfix_tail(lit);
         }
-        Ok(e)
+        let e = self.unary()?;
+        Ok(unary(op, start, e))
     }
 
     /// Calls `f(arg)` and field reads `e.field`. `f(a, b)` passes the tuple `(a, b)`.
     fn postfix(&mut self) -> PResult<Expr> {
-        let mut e = self.primary()?;
+        let e = self.primary()?;
+        self.postfix_tail(e)
+    }
+
+    fn postfix_tail(&mut self, mut e: Expr) -> PResult<Expr> {
         loop {
             if self.at(&Tok::LParen) {
                 let open = self.bump().span;
@@ -655,6 +710,7 @@ impl Parser {
     fn primary(&mut self) -> PResult<Expr> {
         let start = self.span();
         let kind = match self.peek().clone() {
+            Tok::Int(i64::MIN) => return self.error_at_int_min(),
             Tok::Int(v) => {
                 self.bump();
                 ExprKind::Int(v)
@@ -670,9 +726,11 @@ impl Parser {
             Tok::True | Tok::False => ExprKind::Bool(self.bump().tok == Tok::True),
             Tok::Ident(_) => {
                 let id = self.ident()?;
-                if self.no_record || !self.at(&Tok::LBrace) {
+                let qualified = !self.no_record && self.at_qualified_record();
+                if !qualified && (self.no_record || !self.at(&Tok::LBrace)) {
                     ExprKind::Name(id)
                 } else {
+                    let name = self.set_name_after(id)?;
                     self.bump();
                     let fields = self.with_records(true, |p| {
                         p.comma_list(Tok::RBrace, |p| {
@@ -681,7 +739,7 @@ impl Parser {
                             Ok((n, p.expr()?))
                         })
                     })?;
-                    ExprKind::Record(id, fields)
+                    ExprKind::Record(name, fields)
                 }
             }
             Tok::LParen => {
@@ -893,6 +951,7 @@ impl Parser {
     fn pattern_atom(&mut self) -> PResult<Pattern> {
         let start = self.span();
         let kind = match self.peek().clone() {
+            Tok::Int(i64::MIN) => return self.error_at_int_min(),
             Tok::Int(v) => {
                 self.bump();
                 PatKind::Int(v)
@@ -911,7 +970,7 @@ impl Parser {
                 match *self.peek() {
                     Tok::Int(v) => {
                         self.bump();
-                        PatKind::Int(-v)
+                        PatKind::Int(v.wrapping_neg())
                     }
                     Tok::Real(v) => {
                         self.bump();
@@ -931,9 +990,11 @@ impl Parser {
             }
             Tok::Ident(name) => {
                 let id = self.ident()?;
-                if self.eat(&Tok::LBrace) {
+                if self.at(&Tok::LBrace) || self.at_qualified_record() {
+                    let set = self.set_name_after(id)?;
+                    self.expect(Tok::LBrace)?;
                     PatKind::Record(
-                        id,
+                        set,
                         self.comma_list(Tok::RBrace, |p| {
                             let n = p.ident()?;
                             let pat = if p.eat(&Tok::Colon) {
@@ -989,6 +1050,14 @@ mod tests {
         assert_eq!(expr("1 + 2 * 3 - 4"), "(- (+ 1 (* 2 3)) 4)");
         assert_eq!(expr("(1 + 2) * 3"), "(* (+ 1 2) 3)");
         assert_eq!(expr("-x * y"), "(* (neg x) y)");
+        // `as` applies to the whole term, like `in`.
+        assert_eq!(expr("-1.0 as Pos"), "(as (neg 1.0) Pos)");
+        assert_eq!(expr("~n as Nat"), "(as (~ n) Nat)");
+        assert_eq!(expr("n - 1 as Nat"), "(as (- n 1) Nat)");
+        assert_eq!(expr("a * b as real"), "(as (* a b) real)");
+        assert_eq!(expr("x * (n as real)"), "(* x (as n real))");
+        assert_eq!(expr("n as real == y"), "(== (as n real) y)");
+        assert_eq!(expr("x as Pos in Small"), "(in (as x Pos) Small)");
         assert_eq!(expr("a / b / c"), "(/ (/ a b) c)");
         assert_eq!(expr("a + b % c * d"), "(+ a (* (% b c) d))");
         assert_eq!(expr("i % 2 == 0"), "(== (% i 2) 0)");
@@ -1004,9 +1073,9 @@ mod tests {
     }
 
     #[test]
-    fn cast_binds_tighter_than_negation() {
-        assert_eq!(expr("-x as Pos"), "(neg (as x Pos))");
-        assert_eq!(expr("~x as T"), "(~ (as x T))");
+    fn negation_binds_tighter_than_cast() {
+        assert_eq!(expr("-x as Pos"), "(as (neg x) Pos)");
+        assert_eq!(expr("~x as T"), "(as (~ x) T)");
         assert_eq!(expr("f(x) as real"), "(as (call f x) real)");
     }
 
@@ -1080,6 +1149,52 @@ mod tests {
         assert_eq!(
             err("let it = { a b };"),
             "expected `;` or `}`, found identifier `b`"
+        );
+    }
+
+    #[test]
+    fn smallest_integer_literal() {
+        assert_eq!(expr("-9223372036854775808"), "-9223372036854775808");
+        assert_eq!(
+            expr("-9223372036854775808 as real"),
+            "(as -9223372036854775808 real)"
+        );
+        assert_eq!(expr("-9223372036854775807"), "(neg 9223372036854775807)");
+        assert_eq!(
+            err("let it = 9223372036854775808;"),
+            "integer literal is out of range"
+        );
+        assert_eq!(
+            expr("match n { -9223372036854775808 => 1, _ => 0 }"),
+            "(match n (arm -9223372036854775808 1) (arm _ 0))"
+        );
+    }
+
+    #[test]
+    fn imports_and_qualified_names() {
+        assert_eq!(
+            ast("import stats; import finance.options.{bs_call, Market};"),
+            "(import stats)\n(import finance.options bs_call Market)"
+        );
+        assert_eq!(
+            ast("def f : geo.Point -> stats.Prob { p |-> geo.Point { x: p.x, y: 0.0 } }"),
+            "(def f (-> geo.Point stats.Prob) (lambda p (record geo.Point (x (. p x)) (y 0.0))))"
+        );
+        // A qualified value is a field read; the checker resolves the module.
+        assert_eq!(expr("stats.ncdf(x)"), "(call (. stats ncdf) x)");
+        assert_eq!(
+            expr("match p { geo.Point { x, y } => x }"),
+            "(match p (arm (record geo.Point x y) x))"
+        );
+        // In an `if` head, `a.b {` is a field read followed by the block.
+        assert_eq!(
+            expr("if p.ok { 1 } else { 2 }"),
+            "(if (. p ok) (block 1) (block 2))"
+        );
+        assert_eq!(err("import stats"), "expected `;`, found end of file");
+        assert_eq!(
+            err("print(x);"),
+            "expected `set`, `def`, `let` or `import` (statements go in `main`), found identifier `print`"
         );
     }
 
@@ -1397,11 +1512,15 @@ mod tests {
             panic!()
         };
         assert_eq!(text(src, l.span), "let it = f(a, b) + p.x as real");
-        let ExprKind::Binary(_, lhs, rhs) = &l.value.kind else {
+        let ExprKind::As(sum, _) = &l.value.kind else {
+            panic!()
+        };
+        assert_eq!(text(src, l.value.span), "f(a, b) + p.x as real");
+        let ExprKind::Binary(_, lhs, rhs) = &sum.kind else {
             panic!()
         };
         assert_eq!(text(src, lhs.span), "f(a, b)");
-        assert_eq!(text(src, rhs.span), "p.x as real");
+        assert_eq!(text(src, rhs.span), "p.x");
 
         let src = "def f : A -> B { x |-> if x { 1 } else { 2 } }";
         let Item::Def(d) = &parse_source(src).unwrap().items[0] else {
