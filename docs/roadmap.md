@@ -15,9 +15,12 @@
 - [x] AST pretty-printer, error reporting
 
 ## Phase 2: Semantics (#10)
+- [x] `set` is an alias (A10)
+- [x] Design: set representation, result storage, error strategy
 - [ ] Name resolution
-- [ ] Set checking: primitives, predicate sets, products, records
-- [ ] Literal typing, `as` casts, no implicit conversions
+- [ ] Set checking: primitives, predicate sets, products, records, calls
+- [ ] Literal typing, `as` casts, implicit subset widening
+- [ ] Statements, operators, `let` patterns, `match` exhaustiveness
 
 ## Phase 3: Own IR (#11)
 - [ ] Decide IR form

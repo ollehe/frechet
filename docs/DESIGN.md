@@ -67,6 +67,25 @@ AD be tested before the LLVM backend exists.
 
 ---
 
+## Semantic analysis (phase 2)
+
+- **Sets are a Rust enum mirroring their structure** (`Real`, `Int`,
+  `Product`, `Record`, `Function`, `Predicate`, ...), with names resolved.
+  Comparing sets compares trees. Interning (sets as integer IDs) can replace
+  it later if comparisons get slow.
+- **The checker produces a new, resolved tree** in which every node carries
+  its set and every name points at its definition. Phase 3 lowers only this
+  tree, never the AST. Same idea as rustc's HIR and Swift's typed AST.
+- **Subset reasoning is syntactic.** A predicate set is statically a subset
+  of itself and of its base set; anything else is a runtime check at the
+  boundary. Correct by construction, since boundaries are checked anyway
+  (`LANGUAGE.md`, Boundaries). Proving `{ x > 1.0 }` ⊆ `Pos` statically
+  (an interval solver) is a later optimization.
+- **All errors are collected.** After an error the expression gets an error
+  set that is compatible with everything, so one mistake doesn't cascade.
+
+---
+
 ## Open (compiler)
 
 - IR form: SSA with block arguments (MLIR, SIL) vs ANF (phase 3)
