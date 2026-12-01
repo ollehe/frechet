@@ -3,7 +3,7 @@
 In this project I've used Claude Code as a coding assistant in the following ways:
 
 - Boilerplate generation (project setup, LLVM toolchain smoke test)
-- The lexer and parser (phase 1), since I'm learning those in a separate project; the focus here is the IR and AD
+- The front end: lexer and parser (phase 1) and semantic analysis (phase 2), since I'm building a front end in a separate project; the focus here is the IR, LLVM and AD, which I write myself
 - Concept explainer (as this is a learning opportunity)
 - Unit test generator and comment generator
 - Fixing any obvious mistakes I make

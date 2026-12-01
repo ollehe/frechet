@@ -1,0 +1,5 @@
+# Always in scope (LANGUAGE.md A12). Built-in functions are added by the checker.
+
+set Pos := { x in real : x > 0.0 }
+set Nonneg := { x in real : x >= 0.0 }
+set Nat := { n in int : n >= 0 }

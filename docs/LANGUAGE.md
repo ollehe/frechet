@@ -1,224 +1,178 @@
 # Fréchet Language Reference
 
-> **Status:** initial draft (below), plus the amendments in this section. Where
-> they conflict, the amendments win. Fold them into the draft once settled.
+A small language where sets are types and derivatives are part of the
+language. Functional at heart, with value-semantics mutation where it reads
+better. The type of every declaration is its specification: the compiler
+checks what it can and generates runtime checks at boundaries for the rest.
 
-## Amendments
+> **Status.** This is the v1 language. Sections marked **(planned)** are
+> designed but not implemented yet. The [decision log](#decision-log) records
+> why each choice was made (A1–A15; code and docs cite these numbers).
 
-### A1. Mutable value semantics (replaces "Immutability")
+## Character
 
-The commitment *"Immutability. No assignment, no mutation, no implicit shared
-state"* becomes:
+The language is **strict at boundaries, ergonomic in the middle**.
+Predicate-defined sets carve types directly out of mathematical
+conditions, and once a value crosses a boundary into a constrained set,
+downstream code can trust it without re-validating. The cost of
+correctness is paid once, at the edge where data enters.
 
-- **Immutable by default; mutation is opt-in** with `var` (A9).
-- **Loops are allowed** alongside recursion.
-- **In-place updates** of locally owned values (e.g. `p.x = 1.0`, later
-  `v[i] = x`) are allowed. There are no `inout` parameters (A9).
-- **No references.** Two names never refer to the same mutable value. Values
-  behave as independent copies. The implementation uses reference counting
-  plus copy-on-write. Prior art: Hylo (formerly Val), Swift value types.
+Seven commitments shape every part of the design:
 
-**Why:** imperative code where it reads better, without aliasing, which keeps
-AD tractable (`DESIGN.md`).
+- **Sets as types.** No separate "type" concept; every type is a set.
+- **Value semantics.** Immutable by default; mutation is opt-in with `var`,
+  and two names never share a mutable value. No references.
+- **Expressions first.** Functions and expressions do the work; statements
+  and loops are there where they read better.
+- **Explicit over implicit.** No implicit conversions; checks happen at
+  visible boundaries.
+- **Strict signatures.** A function's type is its full specification.
+- **Pure by default.** Only `main` does IO.
+- **Derivatives built in.** Every function can be differentiated, forward
+  or reverse, with tangent spaces derived from its sets.
 
-### A2. Derivatives are part of the language
+## What it's good at
 
-Derivatives are a core feature. Tangent spaces are derived from sets:
-`T(real) = real`; `T(int)`, `T(bool)`, enums and `string` are `Unit`;
-products and records componentwise; a predicate set has the tangent space of
-its base (`T(Pos) = real`).
+The language fits any task where a value's *type* should express a real
+constraint, not just a shape:
 
-For `f : A -> B`:
+- Numerical code that needs exact derivatives: quantitative finance (AAD),
+  optimization, scientific computing
+- Mathematical modeling and formal specifications
+- Input validation and data transformation
+- Compilers, interpreters, parsers
+- Long-lived data pipelines where correctness matters more than speed
 
-```
-tangent(f)  : (A, T(A)) -> (B, T(B))    # forward mode: push a direction
-adjoint(f)  : (A, T(B)) -> (B, T(A))    # reverse mode: pull a sensitivity
-gradient(f) : A -> T(A)                 # f : A -> real; adjoint with seed 1.0
-```
+## What it isn't trying to be
 
-```
-def f : (real, real) -> real { (x, y) |-> x * sin(y) }
+- A systems language (no manual memory, no references)
+- An interactive-UI language (no built-in story for state machines or events)
+- A performance-first language (correctness and clarity dominate)
 
-let (y, dy)       = tangent(f)((1.0, 2.0), (1.0, 0.0));   # dy = ∂f/∂x
-let (y, (gx, gy)) = adjoint(f)((1.0, 2.0), 1.0);          # the gradient
-```
-
-- `tangent`, `adjoint` and `gradient` are reserved names used like calls
-  (like `union`). They transform a function at compile time: the argument
-  is a `def` name or another `tangent`/`adjoint`/`gradient`, so
-  `tangent(adjoint(f))` (forward-over-reverse) works.
-- "With respect to" is the seed: `(1.0, 0.0)` gives `∂/∂x`. The compiler
-  skips work on constant zero seeds (activity analysis).
-- Every operation has a derivative: `int`/`bool` parts carry `unit`,
-  comparisons and `as int` have zero tangents, `%` is in A9, domain
-  boundaries in A8.
-- `Df(x)` as a linear-map value needs closures (phase 8); these forms give
-  the same information without them.
-
-### A3. Core subset (v1)
-
-Implemented first:
-`real`, `int`, `bool`; predicate sets with boundary checks; products and
-records; `def f : A -> B`; `|->`; `let` blocks; `if`/`match`; recursion;
-the derivative operator.
-
-Later: closures, disjoint unions, generics, `var`/loops/in-place updates.
-Deferred: strings, lists, IO, `validate`, attributes, modules.
-
-### A4. Open questions
-
-None for v1. Settled: derivatives (A2), `-0.0` (A7), mutation, loops and
-`%` (A9), `set` as alias (A10), and the file extension: `.fr`.
-
-**Deferred** (designed when their feature arrives; see the draft's Open
-Questions):
-
-- Modules and imports, effect tracking with higher-order functions, and
-  string interpolation: modules, IO and strings are deferred (A3).
-- Functional record update (`Point { ..p, x: 0.0 }`): with `var`,
-  `{ var q = p; q.x = 0.0; q }` covers it. Revisit if it gets noisy.
-
-### A5. Functions take one argument
-
-Every function has exactly one domain, so it takes exactly one argument. A
-multi-argument call is a call on a product:
-
-- `f(a, b)` is `f((a, b))`. If `p : (real, real)`, then `f(p)` works too.
-- `f()` is `f(unit)`, for `f : Unit -> B`.
-- `f(a)` is `f` applied to `a` (parentheses alone never make a tuple).
-
-**Why:** it is the mathematical convention (`f : A × B -> C`), and it keeps
-AD uniform: the derivative of any function is one linear map
-`T(domain) -> T(codomain)`. Codegen may still pass a product as separate
-machine arguments. Swift dropped this rule (SE-0110) because of argument
-labels, default arguments, overloading and `inout`; Fréchet has none of these
-(A9).
-
-### A6. Comparison chains
-
-Comparisons chain as in mathematics: `0.0 <= x < 1.0` means
-`0.0 <= x and x < 1.0`, with `x` evaluated once.
-
-- A chain goes one way: only `<`/`<=`, only `>`/`>=`, or only `==`.
-- `!=` never chains (`a != b != c` doesn't imply `a != c`).
-- Mixed chains such as `a < b > c` are errors; write them with `and`.
-
-**Why:** predicate sets read naturally (`{ x in real : -1.0 <= x <= 1.0 }`),
-without C's trap where `a < b < c` compares a bool with a number.
-
-### A7. `real` is the only floating-point type
-
-`float` is removed. `real` is IEEE 754 binary64 that is always finite:
-
-- Every operation that can leave the finite range (overflow in `+ - *`,
-  division by zero) is checked and panics with an `ArithmeticError`.
-  `1e308 * 10.0` panics instead of giving `inf`. `int` overflow does the same.
-- NaN can therefore never occur: it needs an infinity, `0.0 / 0.0`, or an
-  out-of-domain call such as `sqrt(-1.0)`, which the domain `Nonneg` rejects.
-- Checks that can't fail (e.g. `x * 0.5`) may be removed by the compiler.
-- `-0.0` and `0.0` are the same value. The sign could only be seen through
-  division by zero, which panics, so it is unobservable (printing shows `0.0`).
-
-With these rules LLVM's `nnan`, `ninf` and `nsz` flags are all sound, so it
-may fold `x * 0.0` to `0.0` (see `LLVM.md`).
-
-**Why:** a NaN in a sensitivity silently spreads from far away; here the
-error is raised where it happens. `float` can come back for C interop if
-needed.
-
-### A8. Derivatives at domain boundaries
-
-For `f : A -> B`, the derivative at `x`:
-
-- checks `x in A`, the same entry check as `f(x)`;
-- does not check tangents against `A` or `B`: tangents live in `T(A)` and
-  `T(B)` (a tangent of `Pos` may be negative);
-- at a boundary point (e.g. `0.0` for `Nonneg`) is the derivative of the code
-  as written, usually one-sided. Requiring interior points would need the
-  interior of an arbitrary predicate, which isn't computable in general.
-
-A derivative that isn't finite panics with an `ArithmeticError` (A7): the derivative
-of `sqrt` at `0.0` is an error, not `inf`.
-
-### A9. Mutation and loops
+## Overview
 
 ```
-def power : (real, int) -> real {
-    (x, n) |-> {
-        var acc = 1.0;
-        for _ in [0, n) {
-            acc *= x;
-        }
-        acc
+set Pos := { x in real : x > 0.0 }
+
+def half : Pos -> Pos {
+    x |-> x * 0.5
+}
+
+def main : Unit -> Unit {
+    _ |-> print(half(3.0), gradient(half)(3.0))
+}
+```
+
+Four declarations:
+
+- `set` names a set. Sets *are* types; there is no separate "type" concept.
+- `def` defines a function. The signature is a function set between sets.
+- `let` binds a value to a name.
+- `import` brings in another file.
+
+Everything else (expressions, patterns, casts) composes from these.
+
+---
+
+## Programs and modules
+
+### Files and imports
+
+One file is one module; the extension is `.fr`. Paths are relative to the
+importing file.
+
+```
+import stats;                    # stats.fr, next to this file
+import finance.options;          # finance/options.fr
+import stats.{ncdf, Prob};       # also unqualified
+
+let p = stats.ncdf(x);           # qualified by the last path segment
+def f : real -> options.Market { ... }
+let m = options.Market { spot: 100.0, rate: 0.05 };
+```
+
+- **Qualified by default.** `import a.b;` makes `b.name` refer to `name` in
+  `a/b.fr`. `import a.b.{x, Y};` makes `x` and `Y` usable without the
+  prefix too, and only those. Nothing enters a scope unannounced, so adding
+  a function to a module never breaks a file that imports it.
+- A module exposes its own top-level `set`s, `def`s and `let`s, not what it
+  imports. Everything is public.
+- An unqualified import that clashes with one of the file's own
+  declarations is an error.
+- Import cycles are errors.
+
+### Running a program
+
+A program runs by evaluating every top-level `let`, then calling `main`:
+
+```
+def main : Unit -> Unit {
+    _ |-> {
+        let s = read_real();
+        print(bs_call(s, 100.0, 0.05, 0.2, 1.0));
     }
 }
 ```
 
-New keywords: `var`, `while`, `for`, `break`, `continue`.
+- `main` is a `Unit -> Unit` in the file being run. A file without `main` is
+  a library; an imported file's `main` is ignored, so a library can carry a
+  `main` for trying it out.
+- Returning from `main` exits with status 0; a panic exits with status 1.
+- `main` can't be called or used as a value.
 
-**Bindings.** `var x [: Set] = e;` declares a mutable variable, inside blocks
-only. `let` stays immutable.
+### Top-level order
 
-Both take a pattern that can't fail, binding parts of a value by position or
-field: `let (y, dy) = tangent(f)(x, dx);`, `let (y, (gx, gy)) = ...;`,
-`let Point { x, y } = p;`. Allowed: names, `_`, `name : Set` (checked like
-a typed `let`), and tuples and records of these. Patterns that can fail
-(literals, enum values, `or`) need `match`.
+- `set` and `def` can be used before they're declared, so functions can be
+  mutually recursive.
+- Top-level `let`s are **pure constants**. They run in order, before
+  `main`; each may only use earlier ones, also through the functions it
+  calls and the sets it checks. Modules initialize in dependency order: a
+  module's `let`s run after those of the modules it imports. The compiler
+  rejects any use before initialization.
 
-**Assignment** is a statement, not an expression: it has no value, and
-`if x = y`, `f(x = 1)` and `a = b = 0` are syntax errors.
+### Prelude
 
-- `x = e`; `x += e`, `x -= e`, `x *= e`, `x /= e`, `x %= e` mean
-  `x = x op e`.
-- The target is a `var` followed by zero or more fields: `x`, `p.x`, `a.b.c`
-  (list indexes `v[i]` later). Assigning to a `let` is a compile error.
-- The new value is checked against the variable's set, like a `let`
-  boundary. After `p.x = e`, the field must be in its set and `p` in `p`'s.
-- Value semantics: `var q = p; q.x = 9.0;` leaves `p` unchanged
-  (copy-on-write).
+Always in scope, unqualified. A top-level declaration of the same name
+shadows it.
 
-**Blocks** contain statements: `let`/`var`, assignments, loops,
-`break;`/`continue;` and `expr;`. A block may end without a result
-expression; its value is then `unit`. Likewise `if` without `else` is
-allowed and has the value `unit`.
+```
+set Pos    := { x in real : x > 0.0 }
+set Nonneg := { x in real : x >= 0.0 }
+set Nat    := { n in int : n >= 0 }
 
-**Loops.**
+sqrt : Nonneg -> Nonneg      log : Pos -> real       exp : real -> Nonneg
+sin, cos, erf : real -> real                         abs : real -> Nonneg
+floor, ceil, round : real -> real
+print, read_real, read_int, read_line              # IO, `main` only
+```
 
-- `while cond { ... }`
-- `for i in [a, b) { ... }`, over an `int` interval written in maths
-  notation: `[a, b]`, `[a, b)`, `(a, b]` or `(a, b)`. An empty interval runs
-  zero times. `for` only accepts an interval literal; iterating over other
-  values (lists) comes later, and inside a `for` head brackets always mean an
-  interval.
-- `break;` and `continue;` apply to the innermost loop.
-- No `return`: a function body is an expression.
+- `exp` returns `Nonneg`, not `Pos`: `exp(-800.0)` underflows to `0.0`.
+- Convert with `floor(x) as int`; `as int` checks that the value is whole.
+- These functions are the primitives that derivatives are built from.
+- Reserved, and never shadowable: `unit`, `tangent`, `adjoint`, `gradient`,
+  and the primitive sets.
 
-**Remainder** `a % b` is Euclidean, on `int` and `real`: the result is
-always in `[0, |b|)`, so `-7 % 3 == 2` (C and Rust give `-1`) and
-`-0.1 % 1.0 == 0.9`. It is the mathematical `mod`: `i % n` is a safe
-wrap-around index and `angle % (2.0 * pi)` wraps a phase. `a % 0` and
-`a % 0.0` panic (A7).
+---
 
-- `real` `%` is computed from `fmod` (exact) plus `|b|` when negative, never
-  as `a - b * floor(a / b)` (which loses precision for large `a`).
-- Adding `|b|` can round up to `|b|` itself (`-1e-20 % 1.0`); the result is
-  then `0.0`, the same point modulo `b`. This keeps the `[0, |b|)` guarantee
-  that Rust's `rem_euclid` breaks.
-- AD: with `a = q * b + r` and integer `q`, `∂r/∂a = 1` and `∂r/∂b = -q`.
-  At the jumps (`a` a multiple of `b`) this is the one-sided derivative (A8).
+## Sets
 
-Intervals may later become general set expressions
-(`def f : [0.0, 1.0] -> real`). In set positions `(A, B)` is a product, so
-open ends would need ISO notation `]a, b[` there.
+Sets are built from:
 
-**No `inout`.** Under value semantics `inout` would only be sugar for
-`v = f(v, k);`, which copy-on-write already updates in place when `v` is
-unshared. Functions stay pure, which keeps AD simple.
+- **Primitives**: `int`, `real`, `bool`, `string`, `Unit`, `Empty`.
+  `byte` and `codepoint` are **(planned)** with string views.
+- **Predicate sets**: `{ x in T : predicate(x) }`. Subset of `T` carved by
+  a boolean predicate.
+- **Products**: `(A, B)`, `(A, B, C)`, ... (tuples).
+- **Records**: `record { name: A, age: B }`, products with named fields.
+- **Function sets**: `A -> B`, right-associative.
+- **Enumerated sets** **(planned)**: `{ Red, Green, Blue }`. Finite set of
+  distinct values.
+- **Disjoint unions** **(planned)**: `disjoint_union(A, B, ...)`. Tagged sum.
+- **Parameterized sets** **(planned)**: `set Pair<T> := (T, T)`.
+- **Stdlib set operations** **(planned)**: `union(A, B)`, `intersect(A, B)`,
+  `difference(A, B)`, `powerset(A)`. Reserved names; ordinary function calls.
 
-**AD:** assignments become SSA values in the IR, so AD sees no mutation.
-Only loops need a tape; a `while` loop also records its trip count.
-
-### A10. `set` declarations are aliases
+### `set` declarations are aliases
 
 `set A := S` names the set `S`; it doesn't create a new type. Two sets are
 equal when they have the same values, whatever they're called.
@@ -231,122 +185,46 @@ equal when they have the same values, whatever they're called.
   set the literal builds.
 - An enum value such as `Red` is one value, even if it appears in several
   enumerated sets.
-- **Subset widening is implicit:** a `Pos` is a `real`, so it is accepted
-  wherever a `real` is expected, without `as`. Narrowing (`x as Pos`) stays
-  explicit, and so does `int as real`, which is a conversion, not a subset.
 
-**Why:** it is set theory taken literally, subset checks stay simple, and AD
-derives tangent spaces from structure anyway. The cost is no newtype safety
-(`Price` and `Rate` as `real` mix freely). An explicit form such as
-`set Price := new real` can be added later without breaking programs.
+### Predicate sets
 
-### A11. Parsing decisions made in phase 1
-
-Choices the draft didn't pin down, made while writing the parser:
-
-- `-1` is unary minus applied to `1`; negative literals exist only in patterns.
-- `>>` is two adjacent `>` tokens (so `List<List<T>>` works later).
-- A `def` body is exactly `{ params |-> expr }`.
-- `()` is an error; the unit value is spelled `unit`.
-- String literals can't span lines.
-- Record literals are also disallowed directly in `match` scrutinees, not just
-  `if` conditions (the same ambiguity). The same holds for `while` heads.
-- An `if`, `match` or block at the start of a statement ends there, as in
-  Rust: `{ if c { ... } (a, b) }` is a statement followed by a tuple, not a
-  call. Elsewhere they are ordinary expressions (`1 + if a { 2 } else { 3 }`).
-
----
-
-# Initial Draft
-
-A small functional language with set-theoretic semantics. Values are
-immutable, sets *are* types, and the type of every declaration is its
-specification — the compiler generates runtime checks at function
-boundaries from those types.
-
-## Character
-
-The language is **strict at boundaries, ergonomic in the middle**.
-Predicate-defined sets carve types directly out of mathematical
-conditions, and once a value crosses a boundary into a constrained set,
-downstream code can trust it without re-validating. The cost of
-correctness is paid once, at the edge where data enters.
-
-Six commitments shape every part of the design:
-
-- **Sets as types.** No separate "type" concept; every type is a set.
-- **Immutability.** No assignment, no mutation, no implicit shared state.
-- **Functions as the only computation.** No statements, no loops.
-- **Explicit over implicit.** No implicit conversions; casts are visible
-  at the call site.
-- **Strict signatures.** A function's type is its full specification.
-- **Pure by default.** Side effects are isolated at marked IO boundaries.
-
-## What it's good at
-
-The language fits any task where a value's *type* should express a real
-constraint, not just a shape:
-
-- Input validation and data transformation
-- Compilers, interpreters, parsers
-- Mathematical modeling and formal specifications
-- Configuration and DSL processing
-- Long-lived data pipelines where correctness matters more than speed
-
-## What it isn't trying to be
-
-- A systems language (no manual memory, no mutation)
-- An interactive-UI language (no built-in story for state machines or events)
-- A performance-first language (correctness and clarity dominate)
-
-## Overview
+A predicate may use its own variable, functions, and top-level constants,
+including later ones:
 
 ```
-set Pos := { x in real : x > 0.0 }
-
-def sqrt : Pos -> Pos {
-    x |-> some_sqrt_impl(x)
-}
-
-let r : Pos = sqrt(2.0 as Pos);
+let size = 256;
+set Bucket := { b in int : 0 <= b < size }
 ```
 
-Three declarations:
+A check against `Bucket` reads `size`, so it can't run before `size` exists;
+the compiler checks this. Sets that depend on input or on a function's
+argument are dependent sets, **(planned)** in #21.
 
-- `set` names a set. Sets *are* types — there is no separate "type" concept.
-- `def` defines a function. The signature is a function-type between sets.
-- `let` binds a value to a name.
+### Subsets
 
-Everything else (expressions, patterns, casts) composes from these.
+- **Widening is implicit and free:** a `Pos` is a `real`, so it is accepted
+  wherever a `real` is expected.
+- **Narrowing at a boundary is implicit, with a runtime check** (see
+  Boundaries).
+- `int` is not a subset of `real`: `int as real` is an explicit conversion.
 
-## Sets
-
-Sets are built from:
-
-- **Primitives**: `int`, `real`, `bool`, `string`, `byte`, `codepoint`.
-- **Predicate sets**: `{ x in T : predicate(x) }`. Subset of `T` carved by
-  a boolean predicate.
-- **Enumerated sets**: `{ Red, Green, Blue }`. Finite set of distinct values.
-- **Products**: `(A, B)`, `(A, B, C)`, ... — tuples.
-- **Records**: `record { name: A, age: B }` — products with named fields.
-- **Disjoint unions**: `disjoint_union(A, B, ...)`. Tagged sum.
-- **Function types**: `A -> B`, right-associative.
-- **Parameterized sets**: `set Pair<T> := (T, T)`.
-- **Stdlib set operations**: `union(A, B)`, `intersect(A, B)`,
-  `difference(A, B)`, `powerset(A)`. Reserved names; ordinary function calls.
+The compiler's subset reasoning is syntactic: a predicate set is a subset
+of itself and of its base. `{ x in real : x > 1.0 }` into `Pos` is checked
+at runtime.
 
 ### Numeric primitives
 
-- `int` — finite-width integers.
-- `real` — finite floating-point. Excludes `NaN` and `±inf`. **The only
-  type for fractional numbers** (A7). Not the mathematical reals.
+- `int`: a 64-bit signed integer. Overflow panics (see Arithmetic).
+- `real`: IEEE 754 binary64 that is **always finite**. It excludes `NaN`
+  and `±inf`, and is the only type for fractional numbers. Not the
+  mathematical reals.
 
 ### Unit and Empty
 
-- `Unit` — set with exactly one value, spelled `unit`. The natural
+- `Unit`: the set with exactly one value, spelled `unit`. The natural
   payload type for variants and return positions that need a value but
   carry no data.
-- `Empty` — set with zero values. No `Empty` value can be constructed.
+- `Empty`: the set with zero values. No `Empty` value can be constructed.
   A function returning `Empty` cannot terminate normally.
 
 `disjoint_union(T, Unit)` is the "maybe absent" shape: either a `T` or the
@@ -354,6 +232,9 @@ single value `unit`. Don't use `Empty` for this. `disjoint_union(T, Empty)`
 has an uninhabitable second variant, so it is just `T`.
 
 ### Strings
+
+String literals, equality and `print` work today. The rest is
+**(planned)**:
 
 `string` is a UTF-8 byte sequence, opaque. No indexing, no `length(s)`.
 Three explicit view functions:
@@ -372,199 +253,46 @@ set Username := { s in string : length(bytes(s)) <= 32 }
 set Ascii    := { s in string : all_ascii(bytes(s)) }
 ```
 
+---
+
 ## Records
 
 A record is a product with named fields.
 
 ```
 set Point := record { x: real, y: real }
-
-set Ord<T> := record {
-    eq   : Eq<T>,
-    less : (T, T) -> bool,
-}
 ```
 
 Construction names the record, and every field must be given:
 
 ```
 let p = Point { x: 1.0, y: 2.0 };
-let int_ord = Ord<int> { eq: int_eq, less: (a, b) |-> a < b };
 ```
 
 Fields are read with `.`:
 
 ```
 let norm_squared = p.x * p.x + p.y * p.y;
-let smaller = int_ord.less(3, 5);
 ```
 
-Records are immutable like every other value. There are no methods: `.`
-only reads a field, and a field holding a function is called like any
-other function value.
+There are no methods: `.` only reads a field, and a field holding a
+function is called like any other function value. A field of a `var` can be
+assigned (see Bindings and mutation).
 
 Patterns destructure by field name. A bare field name binds the field to a
-variable of the same name:
+variable of the same name; unmentioned fields are ignored:
 
 ```
 match p {
-    Point { x: 0.0, y } => ...,      # on the y-axis
-    Point { x, y }      => ...,
+    Point { x: 0.0, y: _ } => ...,      # on the y-axis
+    Point { x, y }         => ...,
 }
 ```
 
 Equality is fieldwise. It's defined when every field has equality, so not
 for records that hold functions.
 
-Parsing rule: a record literal can't appear directly as the condition of
-`if` or the scrutinee of `match`, because `if q == Point { ... }` is
-ambiguous with the block that follows. Wrap it in parentheses.
-
-## IO
-
-The language has no built-in IO primitives. All IO — printing, reading,
-file access, networking — lives in the stdlib. IO functions follow three
-conventions:
-
-1. **Marked with `[io]`** — a reserved attribute identifying the function
-   as having an IO effect. Today this is documentation; in the planned
-   effect-tracking extension it propagates up the call graph so callers
-   of IO functions must also be `[io]`.
-
-2. **Return `disjoint_union(Good, IOError)`** — IO can fail (broken
-   pipe, file not found, network timeout) and failure is data, not a
-   panic. `Good` is typically `Unit` for operations whose success
-   conveys no data (`print`), or the produced value for operations that
-   read (`read_line` returns `string`).
-
-3. **Sequenced by evaluation order** — `let _ = print("a"); let _ =
-   print("b");` runs in textual order. No monad, no special syntax;
-   the runtime respects the block's top-to-bottom flow.
-
-Example stdlib signatures:
-
-```
-[io] def print     : string -> disjoint_union(Unit, IOError)
-[io] def println   : string -> disjoint_union(Unit, IOError)
-[io] def read_line : Unit   -> disjoint_union(string, IOError)
-[io] def read_file : Path   -> disjoint_union(string, IOError)
-```
-
-Call site, ignoring failure:
-
-```
-let _ = print("hello");
-```
-
-Call site, handling failure:
-
-```
-match print("hello") {
-    _ : Unit    => ...,
-    e : IOError => ...,
-}
-```
-
-Pure functions (no `[io]`) are guaranteed by their signature not to do
-IO. This is a real boundary the language enforces (in the planned
-effect-tracking system) — pure code cannot accidentally print, write
-files, or call the network.
-
-## Boundaries
-
-Every `:` (annotation, parameter, return) asserts set membership at runtime.
-
-- **Function entry** — checks each argument is in its declared domain.
-  Failure raises `DomainError`.
-- **Function exit** — checks the result is in the declared codomain.
-  Failure raises `RangeError`.
-- **`let` binding** — checks the bound value is in the annotated set.
-
-```
-def half : Pos -> Pos {
-    x |-> x * 0.5
-}
-
-half(3.0 as Pos)       # ok, 3.0 > 0
-half(-1.0 as Pos)      # panics at the cast: -1.0 is not in Pos
-```
-
-### Two patterns: internal vs IO
-
-The same predicate set plays two different roles depending on where it
-appears. The function's signature picks which role.
-
-**Internal-boundary pattern.** The function takes a predicate set directly
-as a parameter. The signature says: *the caller has already produced a
-valid value of this set*. Inside the function, the value is trusted —
-no validation, no `match`, no error handling.
-
-```
-def half : Pos -> Pos {
-    x |-> x * 0.5
-}
-```
-
-If a caller passes garbage (e.g., a negative real cast to `Pos`), the
-boundary check fires and the program **panics** (aborts immediately, not
-catchable). This is intentional: receiving a value outside the declared
-domain means the calling code has a bug, and there is no meaningful
-recovery — `half(-3.0)` has no correct answer. The panic gives a stack
-trace pointing at the broken invariant, the programmer fixes the bug.
-
-**IO-boundary pattern.** The function takes a raw type (`string`, `bytes`,
-etc.) and *checks* whether it fits a constrained set. Bad input is part
-of the contract; failure is expected and recoverable. These functions
-return `disjoint_union(Good, Error)` instead of panicking.
-
-```
-def parse_positive : string -> disjoint_union(Pos, ParseError) {
-    s |-> ...     # implementation either succeeds or returns an error
-}
-```
-
-The caller `match`es the result and handles each case. No panic.
-
-### Why the split exists
-
-The two patterns avoid two problems at once:
-
-- *Without* the internal-boundary pattern: every function would have to
-  validate its arguments and return errors, even when the caller has
-  *just* established the value is valid. Every call site becomes a
-  `match` cascade. The validation is repeated at every level.
-- *Without* the IO-boundary pattern: every program would panic on the
-  first piece of bad user input. Real software has to handle bad input
-  gracefully — that's the whole *point* of an IO boundary.
-
-By splitting, validation happens **once**, at the IO boundary, where it
-belongs. After that, the validated value (`Pos`, `Username`, etc.) flows
-through internal functions that trust the type and do their work.
-
-### Choosing which pattern
-
-| Use internal-boundary when... | Use IO-boundary when... |
-|---|---|
-| Caller controls the value (just computed it) | Value comes from the outside world (user input, file, network, parse) |
-| Failure means a bug in *your* code | Failure means bad input, an expected event |
-| You want the type system to enforce the invariant downstream | You want to gather errors and report them to the user |
-
-Functions are layered: the IO function validates and produces clean
-values; internal functions consume them.
-
-```
-# IO layer — validates raw strings, returns Good or Error
-def signup_from_input : (string, string, string)
-                     -> disjoint_union(User, SignupErrors)
-{
-    (u, e, p) |-> { ... }
-}
-
-# Internal layer — trusts its inputs
-def create_user : (Username, Email, Password) -> User {
-    (u, e, p) |-> (u, e, p)
-}
-```
+---
 
 ## Functions
 
@@ -574,33 +302,17 @@ def add : (int, int) -> int {
 }
 ```
 
-- Multi-argument functions take a **product domain**, not curried arrows.
-- `->` is the type arrow; `|->` is the value-level "maps to" in the body.
-- **Functions are first-class values.** A `def`-bound name can be assigned,
-  passed, returned, stored.
-- **No free partial application.** Use a lambda: `x |-> f(a, x)`.
+- `->` is the set arrow; `|->` is the value-level "maps to" in the body.
+- A `def` body is exactly `{ params |-> expr }`.
+- **Functions take one argument.** A multi-argument function has a product
+  domain: `f(a, b)` is `f((a, b))`, and if `p : (int, int)` then `f(p)`
+  works too. `f()` is `f(unit)`. Parentheses alone never make a tuple:
+  `f(a)` is `f` applied to `a`.
+- **Functions are values.** A `def` name can be passed and stored.
 - Currying is allowed (`A -> B -> C`) but not the default form.
-- **Tail-call optimization is guaranteed.** Recursion is the looping
-  construct; there are no loops.
-
-### Function bodies
-
-A body is a brace-delimited block: zero or more `let` declarations,
-followed by an expression whose value is the block's value.
-
-```
-{ let x = compute(); let y = double(x); x + y }
-```
-
-For a body that's just one expression:
-
-```
-{ x * x }
-```
-
-The block has no `return` keyword and no early exit. There are no
-statements separate from expressions — the last expression *is* the
-value.
+- **Tail-call optimization is guaranteed**, so recursion is as cheap as a
+  loop.
+- There is no `return`: the body is an expression.
 
 ### Lambdas
 
@@ -610,7 +322,10 @@ let sum = (a, b) |-> a + b;
 let make_adder = x |-> y |-> x + y;
 ```
 
-A lambda's parameter is a name, a tuple of names, or a typed name.
+A lambda's parameter is a name, a tuple of names, or a typed name
+(`x : real |-> ...`). Lambdas as values outside a `def` need closures
+**(planned)**, phase 8. **No free partial application**: use a lambda,
+`x |-> f(a, x)`.
 
 ### Where clauses
 
@@ -619,117 +334,122 @@ Auxiliary sets defined alongside a function signature:
 ```
 def quantize : Sample -> Bucket
 where
-    Sample := { x in real : -1.0 <= x <= 1.0 },
+    Sample := { x in real : -1.0 <= x < 1.0 },
     Bucket := { b in int : 0 <= b < 256 }
 {
-    x |-> int_floor((x + 1.0) * 128.0)
+    x |-> floor((x + 1.0) * 128.0) as int
 }
 ```
 
 `where` is a clause, not a block. Names defined there are in scope for
-both the signature and the body. Type parameters stay at the function
-head, not in `where`.
+both the signature and the body, and nowhere else. Type parameters stay at
+the function head, not in `where`.
 
-## Casts
+---
 
-One cast operator: `expr as T`. It asserts that the value is in `T`, and
-its result type is always `T`.
+## Blocks, bindings and mutation
 
-- **Widening** (`int as real`, `Pos as real`): always
-  succeeds.
-- **Narrowing** (`real as int`, `real as Pos`): succeeds
-  if the value is in `T`, otherwise **panics** with a `DomainError`. A
-  failed narrowing cast is a bug at the call site, the same as a failed
-  entry check.
-
-When failure is an expected outcome rather than a bug, use `validate`,
-which returns the failure as a value (see Validate).
+A block is a brace-delimited list of statements, optionally ending in an
+expression that is the block's value:
 
 ```
-let r : real = n as real;            # widening
-let p : Pos  = x as Pos;             # narrowing; panics if x <= 0.0
-let checked  = validate x in Pos;    # disjoint_union(Pos, DomainError)
+{ let x = compute(); let y = double(x); x + y }
 ```
 
-Numeric narrowing checks membership, not rounding: `3.5 as int` panics
-because 3.5 is not an integer. Round explicitly first (`floor`, `round`).
+Statements are `let` and `var` bindings, assignments, loops, `break;`,
+`continue;` and `expr;`. A block without a final expression has the value
+`unit`.
 
-## Numeric literals
+### `let` and `var`
 
-Literal shape determines type:
+- `let x = e;` binds immutably; `var x = e;` binds a mutable variable.
+  `var` is allowed only inside blocks.
+- An annotation `let x : S = e;` checks `e` against `S` (see Boundaries).
+  Without one, the variable's set is the set of `e`: `var x = a;` with
+  `a : Pos` keeps `x` in `Pos`, so assigning a `real` to it is checked.
+- **Shadowing** is allowed, in nested and in the same scope:
+  `let x = x as Pos;`.
+- Both take a pattern that can't fail:
 
-- No decimal point → `int`. (`5`, `0`, `-17`)
-- With decimal point → `real`. (`5.0`, `3.14`, `-2.5e10`)
+  ```
+  let (y, dy) = tangent(f)(x, dx);
+  let (y, (gx, gy)) = adjoint(f)(p, 1.0);
+  let Point { x, y } = p;
+  ```
 
-No literal polymorphism. `let r : real = 5` is a compile error; write
-`5.0`. No implicit conversions; mixing `int` and `real` requires `as`.
+  Allowed: names, `_`, `name : Set` (checked like a typed `let`), and
+  tuples and records of these. Patterns that can fail (literals, enum
+  values, `or`) need `match`.
+- A variable that is never used is a warning; name it `_x` if that's
+  intended.
 
-## Equality
+### Assignment
 
-`==` and `!=` are primitive operators of type `(T, T) -> bool`.
+Assignment is a statement, not an expression: it has no value, and
+`if x = y`, `f(x = 1)` and `a = b = 0` are syntax errors.
 
-Defined for: primitives, enums, products, predicate sets, disjoint unions.
+- `x = e`; `x += e`, `x -= e`, `x *= e`, `x /= e`, `x %= e` mean
+  `x = x op e`.
+- The target is a `var` followed by zero or more fields: `x`, `p.x`,
+  `a.b.c`. Indexes `v[i]` come with lists **(planned)**. Assigning to a
+  `let` is a compile error.
+- The new value is checked against the target's set. After `p.x = e`, the
+  field must be in its set and `p` in `p`'s.
 
-Not defined for: function sets, infinite or predicate-defined set values
-(use case-by-case decision functions).
+### Value semantics
 
-Equality is **intra-set only** — operands must be in the same set. Cross-set
-equality requires lifting via `as`:
+Two names never refer to the same mutable value. `var q = p; q.x = 9.0;`
+leaves `p` unchanged. Values behave as independent copies; the
+implementation shares them and copies on write (reference counting plus
+copy-on-write, as in Hylo and Swift).
+
+There are no `inout` parameters. Under value semantics, `inout` would only
+be sugar for `v = f(v, k);`, which copy-on-write already performs in place
+when `v` is unshared.
+
+---
+
+## Control flow
+
+### If / else
 
 ```
-(x : Pos) == (y : real)        # compile error
-x as real == y                  # ok
+if condition { value } else { value }
 ```
 
-## Validate
-
-`validate expr in S` checks whether `expr` is in `S`, structurally, and
-returns the result as a value. Unlike `as` (which panics on failure) or
-`in` (which returns a `bool`), `validate` gives back *either* the value
-typed as `S` *or* a list of every per-component `DomainError` that
-prevented membership.
+Both branches are blocks; the whole form is an expression. This is sugar
+for `match condition { true => ..., false => ... }`. `else if` chains:
 
 ```
-let outcome = validate s in Username;
-# outcome : disjoint_union(Username, DomainError)
+if a { x } else if b { y } else if c { z } else { w }
 ```
 
-For a product set, validation descends component-wise and gathers errors
-from every position:
+Without `else`, the `if` has the value `unit`, and its block must too:
+`if done { count += 1; }`.
+
+### Loops
 
 ```
-let outcome = validate (u, e, p) in (Username, Email, Password);
-# outcome : disjoint_union((Username, Email, Password), List<DomainError>)
-```
-
-Each `DomainError` carries the position, the offending value, and the
-expected set, so callers can format error messages or route them per
-field.
-
-```
-def signup_from_input : (string, string, string)
-                     -> disjoint_union(User, List<DomainError>)
-{
-    triple |-> match validate triple in (Username, Email, Password) {
-        validated : (Username, Email, Password) => create_user(validated),
-        errors    : List<DomainError>           => errors,
+def power : (real, int) -> real {
+    (x, n) |-> {
+        var acc = 1.0;
+        for _ in [0, n) {
+            acc *= x;
+        }
+        acc
     }
 }
 ```
 
-`validate` is the third member of the membership-check family:
+- `while cond { ... }`
+- `for i in [a, b) { ... }` over an `int` interval in maths notation:
+  `[a, b]`, `[a, b)`, `(a, b]` or `(a, b)`. An empty interval runs zero
+  times. Inside a `for` head, brackets always mean an interval; iterating
+  over lists is **(planned)**.
+- `break;` and `continue;` apply to the innermost loop and are errors
+  outside one.
 
-| Operator | Question | Returns | On failure |
-|---|---|---|---|
-| `expr in S` | Is it in S? | `bool` | — |
-| `expr as S` | Assert it's in S | `S` | panics |
-| `validate expr in S` | Check structurally | `disjoint_union(S, DomainError)` (single) / `disjoint_union(S, List<DomainError>)` (product) | propagates as data, never panics |
-
-Use `validate` at IO boundaries where bad input is expected and you want
-to gather all errors at once. Use `as` at internal-trust boundaries where
-the value should be valid and failure is a bug.
-
-## Pattern matching
+### Pattern matching
 
 ```
 match expr {
@@ -739,31 +459,36 @@ match expr {
 }
 ```
 
-`match` is an expression, exhaustively checked at compile time. Arms are
-comma-separated; trailing comma allowed.
+`match` is an expression, exhaustively checked at compile time; an arm
+that can never be reached is a warning. Arms are comma-separated; trailing
+comma allowed.
 
-### Patterns
+Patterns:
 
-- **Literals**: `0`, `"hello"`, `true`.
+- **Literals**: `0`, `-1`, `2.5`, `"hello"`, `true`. `0.0` and `-0.0` are
+  the same value.
 - **Wildcard**: `_` matches anything without binding.
 - **Names**: bind the matched value.
 - **Tuples**: `(a, b)`, `(a, _, c)`, nested.
 - **Records**: `Point { x, y: 0.0 }`.
-- **Typed**: `name : Type` (for disjoint-union variants).
-- **Or-patterns**: `1 or 2 or 3`. All alternatives must bind the same names.
-- **Guards**: `pattern when condition` filters with a boolean expression.
+- **Typed**: `name : Set` matches values in `Set` (and, with disjoint
+  unions, selects a variant).
+- **Or-patterns**: `1 or 2 or 3`. All alternatives must bind the same names
+  with the same sets.
+- **Guards**: `pattern when condition`. A guarded arm doesn't count toward
+  exhaustiveness.
 
 Capitalization decides what a name in a pattern does. A capitalized name
 must refer to an existing enum value and matches by equality. A lowercase
 name always binds. In `(First, n)`, `First` matches and `n` binds. A
 capitalized name that doesn't resolve is a compile error.
 
-### Matching disjoint unions
+#### Matching disjoint unions (planned)
 
 Two forms, picked by the compiler based on whether variant types are
 distinct:
 
-**Distinct types — match by type.**
+**Distinct types: match by type.**
 
 ```
 set Result := disjoint_union(int, string)
@@ -774,7 +499,7 @@ match r {
 }
 ```
 
-**Duplicate types — tag enum required.**
+**Duplicate types: tag enum required.**
 
 ```
 set BinaryTag := { First, Second }
@@ -786,11 +511,11 @@ match p {
 }
 ```
 
-### Recursive disjoint unions
+#### Recursive disjoint unions (planned)
 
 Recursive types nearly always need a tag enum. Once a variant has a type
 that contains (or is) the parent set, type-based discrimination breaks
-down — a value of an inner type could match multiple variants. The tag
+down: a value of an inner type could match multiple variants. The tag
 enum disambiguates explicitly.
 
 ```
@@ -803,56 +528,301 @@ set Expr := disjoint_union<ExprTag>(
 )
 ```
 
-### Constructor helpers
-
-Building values of a recursive disjoint_union directly requires writing
-`as <Set>` for every sub-expression, which gets noisy quickly. The
-convention is to define one **constructor helper** per variant:
+Building values directly requires writing `as <Set>` for every
+sub-expression, which gets noisy quickly. The convention is one
+**constructor helper** per variant:
 
 ```
 def lit : real                    -> Expr { x |-> (Literal, x) as Expr }
 def bin : (BinaryOp, Expr, Expr)  -> Expr { t |-> (Binary,  t) as Expr }
 def neg : Expr                    -> Expr { e |-> (Negation, e) as Expr }
-```
 
-With these, building values reads cleanly:
-
-```
 # (3 + 4) * -2
-let example = bin((Mul,
-    bin((Add, lit(3.0), lit(4.0))),
-    neg(lit(2.0)),
-));
+let example = bin(Mul, bin(Add, lit(3.0), lit(4.0)), neg(lit(2.0)));
 ```
 
-This is convention, not a language feature — the constructors are
-ordinary functions written once per variant, and used everywhere the
-recursive type is constructed.
+This is convention, not a language feature: the constructors are ordinary
+functions.
 
-## If / else
+---
+
+## Boundaries
+
+Every `:` (annotation, parameter, result) asserts set membership. Where a
+value of set `S` goes into a slot of set `T` (a function argument, a
+function result, a typed `let` or `var`, an assignment):
+
+- `S` is statically a subset of `T`: no check.
+- `S` and `T` share a base (`real` into `Pos`): a runtime check, panicking
+  with `DomainError` (`RangeError` for a function result).
+- Otherwise (`int` into `real`, `bool` into `real`): a compile error.
 
 ```
-if condition { value } else { value }
+def half : Pos -> Pos {
+    x |-> x * 0.5          # `x * 0.5` is a `real`, checked against `Pos` on return
+}
+
+half(3.0)                  # ok, 3.0 > 0
+half(-1.0)                 # panics: -1.0 is not in Pos
 ```
 
-Both branches are blocks; the whole form is an expression. This is sugar
-for `match condition { true => ..., false => ... }`.
+A panic aborts immediately and isn't catchable.
 
-`else if` chains are supported:
+### Two patterns: internal vs IO
+
+The same predicate set plays two different roles depending on where it
+appears. The function's signature picks which role.
+
+**Internal-boundary pattern.** The function takes a predicate set directly
+as a parameter. The signature says: *the caller has already produced a
+valid value of this set*. Inside the function, the value is trusted: no
+validation, no `match`, no error handling.
+
+If a caller passes garbage (e.g., a negative real into `half`), the
+boundary check fires and the program **panics**. This is intentional:
+receiving a value outside the declared domain means the calling code has a
+bug, and there is no meaningful recovery; `half(-3.0)` has no correct
+answer. The panic points at the broken invariant, and the programmer fixes
+the bug.
+
+**IO-boundary pattern** **(planned, with disjoint unions)**. The function
+takes a raw type (`string`, `bytes`, etc.) and *checks* whether it fits a
+constrained set. Bad input is part of the contract; failure is expected
+and recoverable. These functions return `disjoint_union(Good, Error)`
+instead of panicking.
 
 ```
-if a { x } else if b { y } else if c { z } else { w }
+def parse_positive : string -> disjoint_union(Pos, ParseError) {
+    s |-> ...     # either succeeds or returns an error
+}
 ```
 
-This is sugar for `if a { x } else { if b { y } else { if c { z } else { w } } }`.
+The caller `match`es the result and handles each case. No panic.
 
-## Lists
+**Why the split exists.** Without the internal-boundary pattern, every
+function would validate its arguments and return errors, even when the
+caller has *just* established the value is valid; every call site becomes
+a `match` cascade. Without the IO-boundary pattern, every program would
+panic on the first piece of bad user input. By splitting, validation
+happens **once**, at the IO boundary, where it belongs. After that, the
+validated value (`Pos`, `Username`, etc.) flows through internal functions
+that trust the type.
+
+| Use internal-boundary when... | Use IO-boundary when... |
+|---|---|
+| Caller controls the value (just computed it) | Value comes from the outside world (user input, file, network, parse) |
+| Failure means a bug in *your* code | Failure means bad input, an expected event |
+| You want the type system to enforce the invariant downstream | You want to gather errors and report them to the user |
+
+### Casts
+
+One cast operator: `expr as T`. It asserts that the value is in `T`, and
+its result is always in `T`. Like `in`, it applies to the whole term:
+`n - 1 as Nat` is `(n - 1) as Nat`, and `-1.0 as Pos` is `(-1.0) as Pos`.
+A conversion inside arithmetic needs parentheses: `x * (n as real)`.
+
+- **Widening** (`Pos as real`): always succeeds, no check.
+- **Narrowing** (`x as Pos`): succeeds if the value is in `T`, otherwise
+  **panics** with a `DomainError`. Needed only inside an expression;
+  boundaries narrow by themselves.
+- **Conversion** between `int` and `real`: `n as real`; `x as int`
+  succeeds only if `x` is whole. `3.5 as int` panics: narrowing checks
+  membership, not rounding. Round explicitly first (`floor`, `round`).
+
+### Membership: `in`, `as`, `validate`
+
+| Operator | Question | Returns | On failure |
+|---|---|---|---|
+| `expr in S` | Is it in S? | `bool` | — |
+| `expr as S` | Assert it's in S | `S` | panics |
+| `validate expr in S` **(planned)** | Check structurally | `disjoint_union(S, DomainError)` (single) / `disjoint_union(S, List<DomainError>)` (product) | propagates as data, never panics |
+
+`validate` (planned) gives back *either* the value typed as `S` *or* a
+list of every per-component `DomainError` that prevented membership. For a
+product set, validation descends component-wise and gathers errors from
+every position. Each `DomainError` carries the position, the offending
+value, and the expected set.
+
+```
+def signup_from_input : (string, string, string)
+                     -> disjoint_union(User, List<DomainError>)
+{
+    triple |-> match validate triple in (Username, Email, Password) {
+        validated : (Username, Email, Password) => create_user(validated),
+        errors    : List<DomainError>           => errors,
+    }
+}
+```
+
+Use `validate` at IO boundaries where bad input is expected and you want
+to gather all errors at once. Use `as` at internal-trust boundaries where
+the value should be valid and failure is a bug.
+
+---
+
+## Arithmetic and comparison
+
+### Numeric literals
+
+Literal shape determines the set:
+
+- No decimal point: `int` (`5`, `0`).
+- With decimal point or exponent: `real` (`5.0`, `3.14`, `2.5e10`, `1e-3`).
+
+No literal polymorphism: `let r : real = 5` is a compile error; write
+`5.0`. Mixing `int` and `real` requires `as`. Arithmetic works on the base
+set: `Pos + Pos` is a `real`.
+
+### Integers
+
+- Overflow in `+ - * /` and unary `-` panics with `ArithmeticError`.
+- `/` is Euclidean, matching `%`: `a == (a / b) * b + a % b` always holds,
+  so `-7 / 2 == -4` and `-7 % 2 == 1` (C and Rust give `-3` and `-1`).
+  `a / 0` panics.
+- `x << n` and `x >> n` panic unless `0 <= n < 64`. `>>` is arithmetic (it
+  keeps the sign): `-8 >> 1 == -4`.
+
+### Reals
+
+- Every operation that would leave the finite range (overflow, division by
+  zero) panics with `ArithmeticError`: `1e308 * 10.0` panics instead of
+  giving `inf`.
+- So NaN never occurs: it needs an infinity, `0.0 / 0.0`, or an
+  out-of-domain call such as `sqrt(-1.0)`, which the domain `Nonneg`
+  rejects.
+- `-0.0` and `0.0` are the same value (printing shows `0.0`).
+- Checks that can't fail (e.g. `x * 0.5`) may be removed by the compiler.
+
+### Remainder
+
+`a % b` is Euclidean, on `int` and `real`: the result is always in
+`[0, |b|)`, so `-7 % 3 == 2` and `-0.1 % 1.0 == 0.9`. It is the
+mathematical `mod`: `i % n` is a safe wrap-around index and
+`angle % two_pi` wraps a phase. `a % 0` panics.
+
+### Equality
+
+`==` and `!=` compare within the smallest set containing both operands:
+
+```
+(x : Pos) == (y : real)        # ok: both are real
+(n : int) == (y : real)        # compile error; write `n as real == y`
+```
+
+Defined for primitives, products, records, enums and disjoint unions; not
+for functions.
+
+### Comparison chains
+
+Comparisons chain as in mathematics: `0.0 <= x < 1.0` means
+`0.0 <= x and x < 1.0`, with `x` evaluated once.
+
+- A chain goes one way: only `<`/`<=`, only `>`/`>=`, or only `==`.
+- `!=` never chains (`a != b != c` doesn't imply `a != c`).
+- Mixed chains such as `a < b > c` are errors; write them with `and`.
+
+---
+
+## Derivatives
+
+Every function can be differentiated. Tangent spaces are derived from sets:
+`T(real) = real`; `T(int)`, `T(bool)`, enums and `string` are `Unit`;
+products and records componentwise; a predicate set has the tangent space
+of its base (`T(Pos) = real`).
+
+For `f : A -> B`:
+
+```
+tangent(f)  : (A, T(A)) -> (B, T(B))    # forward mode: push a direction
+adjoint(f)  : (A, T(B)) -> (B, T(A))    # reverse mode: pull a sensitivity
+gradient(f) : A -> T(A)                 # f : A -> real; adjoint with seed 1.0
+```
+
+```
+def f : (real, real) -> real { (x, y) |-> x * sin(y) }
+
+let (y, dy)       = tangent(f)((1.0, 2.0), (1.0, 0.0));   # dy = ∂f/∂x
+let (y, (gx, gy)) = adjoint(f)((1.0, 2.0), 1.0);          # the gradient
+```
+
+- `tangent`, `adjoint` and `gradient` are reserved names used like calls.
+  They transform a function at compile time: the argument is a `def` or
+  built-in name (possibly qualified) or another derivative, so
+  `tangent(adjoint(f))` (forward-over-reverse) works. IO functions can't be
+  differentiated.
+- "With respect to" is the seed: `(1.0, 0.0)` gives `∂/∂x`. The compiler
+  skips work on constant zero seeds (activity analysis).
+- Every operation has a derivative: `int` and `bool` parts carry `unit`,
+  comparisons and `as int` have zero tangents.
+- `Df(x)` as a linear-map value needs closures (planned); these forms give
+  the same information without them.
+
+### At domain boundaries
+
+For `f : A -> B`, the derivative at `x`:
+
+- checks `x in A`, the same check as `f(x)`;
+- doesn't check tangents against `A` or `B`: tangents live in `T(A)` and
+  `T(B)` (a tangent of `Pos` may be negative);
+- at a boundary point (e.g. `0.0` for `Nonneg`) is the derivative of the
+  code as written, usually one-sided.
+
+A derivative that isn't finite panics with `ArithmeticError`: the
+derivative of `sqrt` at `0.0` is an error, not `inf`. For `%`, with
+`a = q * b + r` and whole `q`: `∂r/∂a = 1` and `∂r/∂b = -q`, one-sided at
+the jumps.
+
+---
+
+## IO
+
+Only `main` does IO; every other function and every top-level `let` is
+pure, and importing a file has no side effects.
+
+- `print(e)` prints any value without functions on one line, as source
+  text: `1.0`, `-4`, `true`, `"text"`, `(1.0, 2.0)`,
+  `Point { x: 1.0, y: 2.0 }`. Reals print in the shortest form that reads
+  back as the same number. `print(a, b)` prints the tuple `(a, b)`.
+  `print` must be called directly.
+- `read_real()`, `read_int()`, `read_line()` read one line from stdin; bad
+  input panics.
+
+### Full IO (planned)
+
+The design this grows into, without breaking v1 programs:
+
+- `main : List<string> -> Unit` for command-line arguments, once lists
+  exist.
+- **Marked with `[io]`**: a reserved attribute identifying a function as
+  having an IO effect, propagated up the call graph so callers of IO
+  functions must also be `[io]`.
+- **Failure is data**: IO functions return `disjoint_union(Good, IOError)`
+  (broken pipe, file not found, network timeout). `print` may return
+  `disjoint_union(Unit, IOError)`; `print(x);` discards it. Non-panicking
+  `try_read_real()` etc. join the panicking ones.
+- **Sequenced by evaluation order**: no monad, no special syntax; the
+  runtime respects the block's top-to-bottom flow.
+- String formatting and interpolation add functions; `print` stays.
+
+```
+[io] def read_file : Path -> disjoint_union(string, IOError)
+
+match print("hello") {
+    _ : Unit    => ...,
+    e : IOError => ...,
+}
+```
+
+Pure functions (no `[io]`) are guaranteed by their signature not to do IO.
+
+---
+
+## Lists (planned)
 
 `List<T>` is a stdlib type: a **persistent dynamic array** with structural
-sharing. Immutable; updates return new lists sharing most of the structure
-with the original. Performance is roughly O(log n) for random access,
-append, prepend, and update — fast enough in practice that users
-generally don't think about it.
+sharing. Updates return new lists sharing most of the structure with the
+original. Performance is roughly O(log n) for random access, append,
+prepend, and update.
 
 ```
 let xs : List<int> = [1, 2, 3];           # literal syntax
@@ -864,7 +834,7 @@ let four = index(xs, 0);                   # disjoint_union(int, OutOfRange)
 
 The `[a, b, c]` literal desugars to constructor calls on `List<T>`.
 
-`List<T>` is **opaque** — you don't pattern-match on its variants. Instead,
+`List<T>` is **opaque**: you don't pattern-match on its variants. Instead,
 the stdlib provides:
 
 - Inspection: `length`, `is_empty`, `head`, `tail`, `index`
@@ -873,13 +843,10 @@ the stdlib provides:
 - Search: `find`, `contains`, `position`
 - Conversion: `to_string` for printable elements
 
-If a user wants a Lisp-style linked list with pattern matching on
-`Cons`/`Empty`, they can define their own recursive type using
-`disjoint_union`. The stdlib doesn't ship one — `List<T>` is for everyday
-use, and a linked list pattern is for the rare case where recursion-on-shape
-is the right idiom.
+A Lisp-style linked list with pattern matching on `Cons`/`Empty` is a user
+definition with `disjoint_union`.
 
-## Attributes
+## Attributes (planned)
 
 Metadata on `set` and `def` declarations, written before the declaration:
 
@@ -895,15 +862,13 @@ Attributes are reserved bare identifiers; the language defines which are
 recognized: `io`, `deprecated`, `experimental`, `internal`. User-defined
 attributes are not supported.
 
-## Generics and structured sets
+## Generics and structured sets (planned)
 
 Type parameters are written `<T>`. There are no traits or typeclasses.
 When a generic function needs operations on `T`, it takes a **structured
 set**: a record of those operations. This is the mathematical notion of a
 set equipped with structure. A poset is a set with an order; a monoid is a
 set with an operation and an identity.
-
-The stdlib defines the common structures:
 
 ```
 set Eq<T>     := record { eq: (T, T) -> bool }
@@ -937,9 +902,6 @@ is no single natural choice, there is no canonical instance. `int` has two
 natural monoids, so the stdlib names them `int_add_monoid` and
 `int_mul_monoid`, and neither is `int_monoid`.
 
-User types follow the same convention. Other instances are ordinary values
-with descriptive names:
-
 ```
 set Priority := { Low, Medium, High }
 
@@ -952,7 +914,7 @@ let priority_ord = Ord<Priority> {
 let by_age = Ord<User> { ... };          # not canonical, just a value
 ```
 
-### Planned: bounded generics
+### Bounded generics
 
 A later version adds bounds, so the structure is found instead of passed:
 
@@ -975,6 +937,8 @@ meaning of existing code:
 Passing an instance explicitly stays valid, so `sort(users, by_age)` works
 before and after.
 
+---
+
 ## Operators
 
 ### Symbols (raw-value operations)
@@ -983,25 +947,28 @@ before and after.
 - Comparison: `== != < <= > >=`
 - Bitwise: `& | ^ ~`
 - Shifts: `<< >>`
+- Assignment: `= += -= *= /= %=` (statements only)
 
-### Keywords (everything else)
+### Keywords
 
-- Boolean: `and`, `or`, `not`
-- Set: `in`, `subset of`
+- Declarations: `set`, `def`, `let`, `var`, `import`, `where`, `record`
+- Boolean: `and`, `or`, `not`, `true`, `false`
+- Set: `in`, `subset of` (planned)
 - Cast: `as`
-- Validation: `validate ... in ...`
-- Records: `record`
-- Control: `match`, `when`, `if`/`else`
+- Validation: `validate ... in ...` (planned)
+- Control: `if`/`else`, `match`, `when`, `while`, `for`, `break`,
+  `continue`
 
 ### Operator precedence (lowest to highest)
 
 ```
+|->             (lambda; extends as far as possible)
 or
 and
 not             (prefix)
-==  !=  <  <=  >  >=
-in
-subset of
+==  !=  <  <=  >  >=     (chain one way; see Comparison chains)
+in  as          (membership; apply to the whole term: `n - 1 as Nat`)
+subset of       (planned)
 |
 ^
 &
@@ -1009,11 +976,11 @@ subset of
 >>              (shift right; two adjacent `>` tokens)
 +  -
 *  /  %
--               (unary)
-~               (prefix)
-as              (postfix cast)
-call, field     (postfix: expr(args), expr.field)
+-  ~            (prefix)
+call, field     (postfix: f(arg), expr.field)
 ```
+
+---
 
 ## Lexical
 
@@ -1021,41 +988,126 @@ call, field     (postfix: expr(args), expr.field)
   but source text is ASCII.
 - **Comments**: `#` to end of line.
 - **Whitespace**: insignificant (no indentation rules).
-- **Identifiers**: `[a-zA-Z_][a-zA-Z_0-9]*`. Reserved keywords cannot be
-  shadowed; reserved stdlib names (`Unit`, `Empty`, `unit`, `union`,
-  `intersect`, `difference`, `powerset`, and the canonical instances)
-  cannot either.
+- **Identifiers**: `[a-zA-Z_][a-zA-Z_0-9]*`. Keywords and the reserved names
+  (see Prelude) can't be redefined.
 - **Naming**: one fixed style. Sets and enum values are `CamelCase`;
   functions, bindings and record fields are `snake_case`. The compiler
   warns on violations. Pattern matching depends on the capitalization.
 - **String literals**: `"..."` with escapes `\n \r \t \" \\ \0 \uXXXX`.
-- **Integer literals**: `[0-9]+`. No separators.
+  A string can't span lines.
+- **Integer literals**: `[0-9]+`, no separators, at most `2^63 - 1`;
+  `-9223372036854775808` is written with its minus. `-1` is unary minus
+  applied to `1`, except in patterns, where `-1` is a literal.
 - **Real literals**: `[0-9]+.[0-9]+` optionally with `e[+-]?[0-9]+`, or
-  `[0-9]+e[+-]?[0-9]+`.
+  `[0-9]+e[+-]?[0-9]+`. A literal that overflows to infinity is an error.
+- `()` is an error; the unit value is spelled `unit`.
+
+### Parsing rules
+
+- A record literal can't appear directly as the condition of `if` or
+  `while` or the scrutinee of `match`, because `if q == Point { ... }` is
+  ambiguous with the block that follows. Wrap it in parentheses.
+- An `if`, `match` or block at the start of a statement ends there, as in
+  Rust: `{ if c { ... } (a, b) }` is a statement followed by a tuple, not a
+  call. Elsewhere they are ordinary expressions (`1 + if a { 2 } else { 3 }`).
+- `>>` is two adjacent `>` tokens, so `List<List<T>>` works.
+
+---
 
 ## What the language deliberately omits
 
-- Loops (use recursion + tail calls).
-- Mutation, assignment, `var`/`mut`.
+- References and `inout`. Values never alias (see Value semantics).
 - Inheritance, interfaces, traits, typeclasses. Structured sets cover
   the same need (see Generics).
 - Null, `Option`-as-language-feature (use `disjoint_union(T, Unit)`).
-- Implicit conversions of any kind.
+- Implicit conversions between `int` and `real`.
 - Methods. Records have fields; `.` only reads them.
 - Early returns from functions.
 - Macros, reflection.
-- Statements separate from expressions.
+- A second floating-point type: `real` is the only one.
 
-## Open questions
+## Open questions and deferred features
 
-- **Modules and imports.** Deferred (A4). Every example assumes one flat
-  namespace.
-- ~~**Is a `set` declaration an alias or a new type?**~~ An alias (A10);
-  `route_matcher.lang` needs a tag enum.
-- **Effect tracking and higher-order functions.** Once `[io]` is
-  enforced, `map` either comes in pure and `[io]` versions or needs effect
-  polymorphism. The current lean is two versions. Deferred (A4).
-- **String interpolation.** Nested `concat` calls are painful
-  (`json.lang`). No syntax chosen. Deferred (A4).
-- **Functional record update** (`Point { ..p, x: 0.0 }`). Deferred (A4):
-  `var` covers it for now.
+No open questions for v1. Designed when their feature arrives:
+
+- **Dependent sets** (#21): sets parameterized by values, such as
+  `def index : (n : Nat, i : Below(n)) -> Below(n)`, and sets that depend
+  on input.
+- **Effect tracking and higher-order functions.** Once `[io]` is enforced,
+  `map` either comes in pure and `[io]` versions or needs effect
+  polymorphism. The current lean is two versions.
+- **String interpolation.** Nested `concat` calls are painful. No syntax
+  chosen.
+- **Module privacy** (`pub`), re-exports and `import a as b`.
+- **Functional record update** (`Point { ..p, x: 0.0 }`). With `var`,
+  `{ var q = p; q.x = 0.0; q }` covers it. Revisit if it gets noisy.
+- **Intervals as sets** (`def f : [0.0, 1.0] -> real`). In set positions
+  `(A, B)` is a product, so open ends would need the ISO notation `]a, b[`.
+- **Newtypes** (`set Price := new real`) for when aliases are too loose.
+- **Compile-time errors for checks that always fail** (#22): `1 / 0`,
+  `-1.0 as Pos`.
+
+---
+
+## Decision log
+
+How the language got from the initial draft to v1, with the reasons. Code
+and other docs cite these numbers.
+
+- **A1. Mutable value semantics** (replaced "immutability"). `var`, loops
+  and in-place updates, but no references. *Why:* imperative code where it
+  reads better, without aliasing, which keeps reverse-mode AD tractable
+  (`DESIGN.md`). → Blocks, bindings and mutation.
+- **A2. Derivatives are part of the language.** `tangent`, `adjoint`,
+  `gradient`, with tangent spaces from sets. *Why:* the language exists for
+  AD; these two forms need no closures and compose. → Derivatives.
+- **A3. Core subset first.** v1 is what this document doesn't mark
+  (planned).
+- **A4. Open questions.** All v1 questions settled; the rest are deferred.
+  → Open questions and deferred features.
+- **A5. Functions take one argument.** `f(a, b)` is `f((a, b))`. *Why:* the
+  mathematical convention, and AD stays uniform: a derivative is one linear
+  map `T(domain) -> T(codomain)`. Swift dropped this (SE-0110) over labels,
+  defaults, overloading and `inout`, none of which Fréchet has.
+  → Functions.
+- **A6. Comparison chains.** One direction, `x` evaluated once. *Why:*
+  predicate sets read naturally, without C's `a < b < c` trap.
+  → Comparison chains.
+- **A7. `real` is the only floating-point type, and always finite.** `float`
+  removed; overflow panics; `-0.0 == 0.0`. *Why:* a NaN in a sensitivity
+  silently spreads from far away; here the error is raised where it
+  happens. It also makes LLVM's `nnan`, `ninf` and `nsz` flags sound, so
+  `x * 0.0` folds to `0.0` (`LLVM.md`). → Reals.
+- **A8. Derivatives at domain boundaries** are one-sided, derivatives of the
+  code as written. *Why:* requiring interior points would need the interior
+  of an arbitrary predicate, which isn't computable. → At domain
+  boundaries.
+- **A9. Mutation and loops.** `var`, assignment statements, `while`,
+  `for i in [a, b)`, no `inout`, destructuring `let`, Euclidean `%`. *Why:*
+  Euclidean `%` is the mathematical `mod`. `real` `%` uses `fmod` plus a
+  fix-up and returns `0.0` when that fix-up rounds to `|b|`, keeping the
+  `[0, |b|)` guarantee that Rust's `rem_euclid` breaks. → Blocks, bindings
+  and mutation; Loops; Remainder.
+- **A10. `set` declarations are aliases.** *Why:* set theory taken
+  literally; subset checks stay simple; AD derives tangent spaces from
+  structure anyway. The cost is no newtype safety. → Sets.
+- **A11. Parsing decisions.** Among them: `as` binds like `in`, looser than
+  all arithmetic, so it applies to the whole term (as in Swift and
+  TypeScript; Rust binds it tightly). *Why:* the draft's order made
+  `-1.0 as Pos` mean `-(1.0 as Pos)` and `n - 1 as Nat` check only `1`:
+  silently wrong checks. Now forgetting parentheses around a conversion,
+  `x * n as real`, is a compile error instead. `in` and `as` belong to one
+  family and read the same. → Casts; Operator precedence.
+- **A12. Semantic rules.** Implicit narrowing at boundaries with runtime
+  checks; equality in the smallest common set; shadowing; top-level order;
+  the prelude. *Why:* the draft's own `half : Pos -> Pos` needs implicit
+  narrowing on return. → Boundaries; Programs and modules.
+- **A13. Integers.** `i64`, Euclidean `/`, defined shifts. *Why:* Euclidean
+  division agrees with Euclidean `%`; the shift rule turns LLVM undefined
+  behaviour into a panic. → Integers.
+- **A14. `main` and minimal IO.** IO only in `main`. *Why:* simple and
+  intuitive now, and the full `[io]` design can extend it without breaking
+  programs. → Running a program; IO.
+- **A15. Modules and imports.** Qualified by default, Rust style. *Why:* a
+  large mathematical library needs files; qualified names keep growing
+  libraries from colliding. → Programs and modules.

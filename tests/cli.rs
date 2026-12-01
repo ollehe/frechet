@@ -50,3 +50,23 @@ fn usage_errors() {
     let (ok, out, _) = run(&["--help"]);
     assert!(ok && out.starts_with("usage:"));
 }
+
+#[test]
+fn check_prints_resolved_tree_or_errors() {
+    let (ok, out, _) = run(&[&example("overview.fr"), "--check"]);
+    assert!(ok);
+    assert!(
+        out.contains("(def half (-> Pos Pos) (lambda (: x#5 Pos) (check (* x#5 0.5) Pos range)))"),
+        "{out}"
+    );
+
+    let path = format!("{}/bad_set.fr", env!("CARGO_TARGET_TMPDIR"));
+    std::fs::write(&path, "def f : real -> real {\n    x |-> x + 1\n}\n").unwrap();
+    let (ok, _, err) = run(&[&path, "--check"]);
+    assert!(!ok);
+    assert!(
+        err.starts_with("error: `+` can't mix `int` and `real`; convert one with `as`\n"),
+        "{err}"
+    );
+    assert!(err.contains("bad_set.fr:2:11"), "{err}");
+}

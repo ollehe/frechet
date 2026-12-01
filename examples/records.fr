@@ -7,7 +7,7 @@ def norm_squared : Point -> real {
 def describe : Point -> int {
     p |-> match p {
         Point { x: 0.0, y: 0.0 } => 0,
-        Point { x: 0.0, y }      => 1,   # on the y-axis
+        Point { x: 0.0, y: _ }   => 1,   # on the y-axis
         Point { x, y } when x > y => 2,
         _                        => 3,
     }

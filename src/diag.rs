@@ -18,18 +18,38 @@ impl Span {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Error,
+    Warning,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Diagnostic {
+    pub level: Level,
     pub span: Span,
     pub message: String,
 }
 
 impl Diagnostic {
+    /// An error.
     pub fn new(span: Span, message: impl Into<String>) -> Self {
         Diagnostic {
+            level: Level::Error,
             span,
             message: message.into(),
         }
+    }
+
+    pub fn warning(span: Span, message: impl Into<String>) -> Self {
+        Diagnostic {
+            level: Level::Warning,
+            ..Diagnostic::new(span, message)
+        }
+    }
+
+    pub fn is_error(&self) -> bool {
+        self.level == Level::Error
     }
 
     /// Renders the error with file:line:col and a caret under the span.
@@ -41,8 +61,12 @@ impl Diagnostic {
         let col = src[line_start..start].chars().count() + 1;
         let width = self.span.end.min(line_end).saturating_sub(start).max(1);
         let gutter = " ".repeat(line_no.to_string().len());
+        let level = match self.level {
+            Level::Error => "error",
+            Level::Warning => "warning",
+        };
         format!(
-            "error: {msg}\n{gutter}--> {path}:{line_no}:{col}\n{gutter} |\n{line_no} | {text}\n{gutter} | {pad}{carets}\n",
+            "{level}: {msg}\n{gutter}--> {path}:{line_no}:{col}\n{gutter} |\n{line_no} | {text}\n{gutter} | {pad}{carets}\n",
             msg = self.message,
             text = &src[line_start..line_end],
             pad = " ".repeat(col - 1),
