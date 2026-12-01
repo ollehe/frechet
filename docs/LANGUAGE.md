@@ -23,10 +23,37 @@ AD tractable (`DESIGN.md`).
 
 ### A2. Derivatives are part of the language
 
-A derivative operator on functions is a core feature, with tangent spaces
-derived from sets (`real` → `real`, products/records componentwise,
-`int`/`bool`/enums/`string` → `Unit`, predicate sets → tangent space of the
-base set). Syntax and semantics are open (phase 5).
+Derivatives are a core feature. Tangent spaces are derived from sets:
+`T(real) = real`; `T(int)`, `T(bool)`, enums and `string` are `Unit`;
+products and records componentwise; a predicate set has the tangent space of
+its base (`T(Pos) = real`).
+
+For `f : A -> B`:
+
+```
+tangent(f)  : (A, T(A)) -> (B, T(B))    # forward mode: push a direction
+adjoint(f)  : (A, T(B)) -> (B, T(A))    # reverse mode: pull a sensitivity
+gradient(f) : A -> T(A)                 # f : A -> real; adjoint with seed 1.0
+```
+
+```
+def f : (real, real) -> real { (x, y) |-> x * sin(y) }
+
+let (y, dy)       = tangent(f)((1.0, 2.0), (1.0, 0.0));   # dy = ∂f/∂x
+let (y, (gx, gy)) = adjoint(f)((1.0, 2.0), 1.0);          # the gradient
+```
+
+- `tangent`, `adjoint` and `gradient` are reserved names used like calls
+  (like `union`). They transform a function at compile time: the argument
+  is a `def` name or another `tangent`/`adjoint`/`gradient`, so
+  `tangent(adjoint(f))` (forward-over-reverse) works.
+- "With respect to" is the seed: `(1.0, 0.0)` gives `∂/∂x`. The compiler
+  skips work on constant zero seeds (activity analysis).
+- Every operation has a derivative: `int`/`bool` parts carry `unit`,
+  comparisons and `as int` have zero tangents, `%` is in A9, domain
+  boundaries in A8.
+- `Df(x)` as a linear-map value needs closures (phase 8); these forms give
+  the same information without them.
 
 ### A3. Core subset (v1)
 
@@ -40,8 +67,16 @@ Deferred: strings, lists, IO, `validate`, attributes, modules.
 
 ### A4. Open questions
 
-None beyond the draft's Open Questions. Settled: `-0.0` (A7), mutation,
-loops and `%` (A9), and the file extension: `.fr`.
+None for v1. Settled: derivatives (A2), `-0.0` (A7), mutation, loops and
+`%` (A9), `set` as alias (A10), and the file extension: `.fr`.
+
+**Deferred** (designed when their feature arrives; see the draft's Open
+Questions):
+
+- Modules and imports, effect tracking with higher-order functions, and
+  string interpolation: modules, IO and strings are deferred (A3).
+- Functional record update (`Point { ..p, x: 0.0 }`): with `var`,
+  `{ var q = p; q.x = 0.0; q }` covers it. Revisit if it gets noisy.
 
 ### A5. Functions take one argument
 
@@ -124,6 +159,12 @@ New keywords: `var`, `while`, `for`, `break`, `continue`.
 **Bindings.** `var x [: Set] = e;` declares a mutable variable, inside blocks
 only. `let` stays immutable.
 
+Both take a pattern that can't fail, binding parts of a value by position or
+field: `let (y, dy) = tangent(f)(x, dx);`, `let (y, (gx, gy)) = ...;`,
+`let Point { x, y } = p;`. Allowed: names, `_`, `name : Set` (checked like
+a typed `let`), and tuples and records of these. Patterns that can fail
+(literals, enum values, `or`) need `match`.
+
 **Assignment** is a statement, not an expression: it has no value, and
 `if x = y`, `f(x = 1)` and `a = b = 0` are syntax errors.
 
@@ -177,7 +218,29 @@ unshared. Functions stay pure, which keeps AD simple.
 **AD:** assignments become SSA values in the IR, so AD sees no mutation.
 Only loops need a tape; a `while` loop also records its trip count.
 
-### A10. Parsing decisions made in phase 1
+### A10. `set` declarations are aliases
+
+`set A := S` names the set `S`; it doesn't create a new type. Two sets are
+equal when they have the same values, whatever they're called.
+
+- `set Literal := string` and `set Parameter := string` are both `string`.
+  To tell same-shaped values apart, use a tag enum
+  (`disjoint_union<RouteTag>(string, string)`) or different record fields.
+- Records are structural: `set P2 := record { x: real, y: real }` is the
+  same set as `Point`. The name in `Point { x: 1.0, y: 2.0 }` only says which
+  set the literal builds.
+- An enum value such as `Red` is one value, even if it appears in several
+  enumerated sets.
+- **Subset widening is implicit:** a `Pos` is a `real`, so it is accepted
+  wherever a `real` is expected, without `as`. Narrowing (`x as Pos`) stays
+  explicit, and so does `int as real`, which is a conversion, not a subset.
+
+**Why:** it is set theory taken literally, subset checks stay simple, and AD
+derives tangent spaces from structure anyway. The cost is no newtype safety
+(`Price` and `Rate` as `real` mix freely). An explicit form such as
+`set Price := new real` can be added later without breaking programs.
+
+### A11. Parsing decisions made in phase 1
 
 Choices the draft didn't pin down, made while writing the parser:
 
@@ -985,17 +1048,14 @@ call, field     (postfix: expr(args), expr.field)
 
 ## Open questions
 
-- **Modules and imports.** Not designed. Every example assumes one flat
+- **Modules and imports.** Deferred (A4). Every example assumes one flat
   namespace.
-- **Is a `set` declaration an alias or a new type?** Read as set theory,
-  `set A := string` names an existing set, and subset checks assume this.
-  `route_matcher.lang` assumes the opposite: `Literal` and `Parameter` are
-  both `string` but are matched as distinct variants. One of them has to
-  change.
+- ~~**Is a `set` declaration an alias or a new type?**~~ An alias (A10);
+  `route_matcher.lang` needs a tag enum.
 - **Effect tracking and higher-order functions.** Once `[io]` is
   enforced, `map` either comes in pure and `[io]` versions or needs effect
-  polymorphism. The current lean is two versions.
+  polymorphism. The current lean is two versions. Deferred (A4).
 - **String interpolation.** Nested `concat` calls are painful
-  (`json.lang`). No syntax chosen.
-- **Functional record update** (`Point { ..p, x: 0.0 }`). Useful because
-  records are immutable. Not decided.
+  (`json.lang`). No syntax chosen. Deferred (A4).
+- **Functional record update** (`Point { ..p, x: 0.0 }`). Deferred (A4):
+  `var` covers it for now.

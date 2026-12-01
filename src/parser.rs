@@ -86,6 +86,22 @@ fn check_place(e: &Expr) -> PResult<()> {
     }
 }
 
+/// `let` patterns must always match; anything that can fail belongs in `match`.
+fn check_irrefutable(p: &Pattern) -> PResult<()> {
+    match &p.kind {
+        PatKind::Wildcard | PatKind::Bind(_) | PatKind::Typed(..) => Ok(()),
+        PatKind::Tuple(ps) => ps.iter().try_for_each(check_irrefutable),
+        PatKind::Record(_, fields) => fields
+            .iter()
+            .filter_map(|(_, p)| p.as_ref())
+            .try_for_each(check_irrefutable),
+        _ => Err(Diagnostic::new(
+            p.span,
+            "this pattern can fail; a `let` pattern must always match (use `match`)",
+        )),
+    }
+}
+
 /// Which way a comparison goes, for chains.
 fn direction(op: BinOp) -> u8 {
     match op {
@@ -302,18 +318,13 @@ impl Parser {
     fn let_(&mut self) -> PResult<Let> {
         let Token { tok, span: start } = self.bump();
         debug_assert!(matches!(tok, Tok::Let | Tok::Var));
-        let name = self.ident()?;
-        let ty = if self.eat(&Tok::Colon) {
-            Some(self.set_expr()?)
-        } else {
-            None
-        };
+        let pat = self.pattern()?;
+        check_irrefutable(&pat)?;
         self.expect(Tok::Eq)?;
         let value = self.expr()?;
         Ok(Let {
             mutable: tok == Tok::Var,
-            name,
-            ty,
+            pat,
             value,
             span: self.since(start),
         })
@@ -1070,6 +1081,28 @@ mod tests {
             err("let it = { a b };"),
             "expected `;` or `}`, found identifier `b`"
         );
+    }
+
+    #[test]
+    fn destructuring_let() {
+        assert_eq!(
+            expr("{ let (y, dy) = g(x); y }"),
+            "(block (let (tuple y dy) (call g x)) y)"
+        );
+        assert_eq!(
+            expr("{ let (y : Pos, (_, gy)) = h(p); gy }"),
+            "(block (let (tuple (: y Pos) (tuple _ gy)) (call h p)) gy)"
+        );
+        assert_eq!(
+            expr("{ var Point { x, y: py } = p; x }"),
+            "(block (var (record Point x (y py)) p) x)"
+        );
+        for bad in ["(a, 0)", "Red", "1 or 2", "Point { x: 0.0 }"] {
+            assert_eq!(
+                err(&format!("let {bad} = e;")),
+                "this pattern can fail; a `let` pattern must always match (use `match`)"
+            );
+        }
     }
 
     #[test]

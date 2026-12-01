@@ -1,0 +1,15 @@
+# Forward and reverse mode on the same function.
+
+def f : (real, real) -> real {
+    (x, y) |-> x * sin(y)
+}
+
+# ∂f/∂x at (1, 2), seeded with the direction (1, 0).
+let (y, dfdx) = tangent(f)((1.0, 2.0), (1.0, 0.0));
+
+# Both partials in one reverse sweep.
+let (y2, (gx, gy)) = adjoint(f)((1.0, 2.0), 1.0);
+let g = gradient(f)((1.0, 2.0));
+
+# Second derivative ∂²f/∂y² by forward-over-forward.
+let ((_, dfdy), (_, d2fdy2)) = tangent(tangent(f))(((1.0, 2.0), (0.0, 1.0)), ((0.0, 1.0), (0.0, 0.0)));
